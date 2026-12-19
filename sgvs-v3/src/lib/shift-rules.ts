@@ -220,13 +220,14 @@ export function getShiftWindowForClockInTime(
   );
   if (exact) return exact;
 
-  // Fallback for legacy logs created before strict shift enforcement:
-  // Pick the candidate shift whose start time is closest to clockInTime
-  return candidates.reduce((best, curr) => {
-    const bestDiff = Math.abs(best.start.getTime() - inMs);
-    const currDiff = Math.abs(curr.start.getTime() - inMs);
-    return currDiff < bestDiff ? curr : best;
-  });
+  // Fallback for legacy logs created before strict shift enforcement (or after admin edits shift times):
+  // Never match a future shift whose early clock-in window hasn't even opened yet.
+  // Instead pick the most recent shift that has already opened (earlyClockInStart <= clockInTime).
+  const startedOrOpened = candidates.filter((w) => w.earlyClockInStart.getTime() <= inMs);
+  if (startedOrOpened.length > 0) {
+    return startedOrOpened[startedOrOpened.length - 1];
+  }
+  return candidates[0];
 }
 
 /**
@@ -244,12 +245,14 @@ export function evaluateClockOutSchedule(
   const allowedFromTime = formatTimeInShiftZone(shiftWindow.onTimeClockOutStart, offsetMinutes);
 
   // >= 4 hours after shift end -> AUTO_OUT
+  // Ensure autoClockOutAt is always at least 1 second after clockInTime (for legacy off-shift logs)
   if (nowMs >= shiftWindow.autoClockOutAt.getTime()) {
+    const safeAutoOutAt = new Date(Math.max(shiftWindow.autoClockOutAt.getTime(), clockInTime.getTime() + 1000));
     return {
       allowed: true,
       status: 'AUTO_OUT',
       shouldAutoClockOut: true,
-      autoClockOutAt: shiftWindow.autoClockOutAt,
+      autoClockOutAt: safeAutoOutAt,
       allowedFromTime,
       message: 'Shift exceeded 4 hours past end time and was recorded as AUTO_OUT.',
       notes: `Automatically clocked out 4 hours after scheduled shift end (${shiftEndStr || '20:00'})`,

@@ -230,6 +230,51 @@ export function getShiftWindowForClockInTime(
   return candidates[0];
 }
 
+export interface PatrolAccessResult {
+  allowed: boolean;
+  reason: 'ALLOWED' | 'NOT_CLOCKED_IN' | 'SHIFT_ENDED';
+  message: string;
+}
+
+/**
+ * Validates whether a guard is allowed to start a patrol tour at `now`.
+ * Blocked if:
+ * 1. Guard is not currently clocked in
+ * 2. Current time is past the end of their scheduled shift
+ */
+export function validatePatrolAccess(
+  now: Date,
+  isClockedIn: boolean,
+  clockInTime: Date | null | undefined,
+  shiftStartStr?: string,
+  shiftEndStr?: string,
+  offsetMinutes: number = SHIFT_TIMEZONE_OFFSET_MINUTES
+): PatrolAccessResult {
+  if (!isClockedIn || !clockInTime) {
+    return {
+      allowed: false,
+      reason: 'NOT_CLOCKED_IN',
+      message: 'You must clock in first before starting a patrol tour.',
+    };
+  }
+
+  const shiftWindow = getShiftWindowForClockInTime(clockInTime, shiftStartStr, shiftEndStr, offsetMinutes);
+  if (now.getTime() > shiftWindow.end.getTime()) {
+    const shiftLabel = `${shiftStartStr || '08:00'} - ${shiftEndStr || '20:00'}`;
+    return {
+      allowed: false,
+      reason: 'SHIFT_ENDED',
+      message: `Your scheduled shift (${shiftLabel}) has ended. You cannot start a patrol tour after shift end — please clock out.`,
+    };
+  }
+
+  return {
+    allowed: true,
+    reason: 'ALLOWED',
+    message: 'Patrol tour allowed.',
+  };
+}
+
 /**
  * Evaluates a clock-out at `now` for an active shift that started at `clockInTime`.
  */

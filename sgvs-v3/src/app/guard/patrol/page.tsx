@@ -17,6 +17,7 @@ import {
   AlertOctagon,
   ChevronRight,
   X,
+  Lock,
 } from 'lucide-react';
 import CameraCapture from '@/components/CameraCapture';
 import { calculateDistance } from '@/lib/geofence';
@@ -69,6 +70,7 @@ export default function GuardPatrolScreen() {
   const [incidentNotes, setIncidentNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [tourFinishedModal, setTourFinishedModal] = useState(false);
+  const [blockedReason, setBlockedReason] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'warning' | 'error'; text: string } | null>(null);
 
   // 1. Load Session & Start Patrol Run
@@ -97,6 +99,7 @@ export default function GuardPatrolScreen() {
 
       const data = await res.json();
       if (data.success) {
+        setBlockedReason(null);
         setRunId(data.runId);
         const sorted = (data.checkpoints || []).sort((a: any, b: any) => a.sequence - b.sequence);
         setCheckpoints(sorted);
@@ -110,6 +113,10 @@ export default function GuardPatrolScreen() {
           });
           setActiveTasks(initMap);
         }
+      } else if (data.blocked) {
+        setBlockedReason(data.message || 'You are not allowed to start a patrol tour right now.');
+      } else {
+        setFeedback({ type: 'error', text: data.message || 'Unable to start patrol tour.' });
       }
     } catch (e) {
       console.error('Failed to init patrol run:', e);
@@ -275,6 +282,32 @@ export default function GuardPatrolScreen() {
 
   const progressPct =
     checkpoints.length > 0 ? Math.round((completedIds.size / checkpoints.length) * 100) : 0;
+
+  if (blockedReason) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center max-w-md mx-auto w-full p-5 text-slate-900 shadow-xl">
+        <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm w-full text-center space-y-4">
+          <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto">
+            <Lock className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5">
+            <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-amber-100 text-amber-800">
+              Patrol Tour Blocked
+            </span>
+            <h2 className="text-base font-extrabold text-slate-900">Cannot Start Patrol Tour</h2>
+            <p className="text-xs text-slate-600 leading-relaxed">{blockedReason}</p>
+          </div>
+          <button
+            onClick={() => router.push('/guard/checkin')}
+            className="w-full py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-sm transition flex items-center justify-center gap-2"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Return to Check-In
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between max-w-md mx-auto w-full text-slate-900 shadow-xl">

@@ -1,5 +1,15 @@
 import { NextResponse } from 'next/server';
-import { getPatrolRuns, startPatrolRun, finishPatrolRun, getPatrolLogsByRun, getPatrolCheckpoints } from '@/lib/data-service';
+import {
+  getPatrolRuns,
+  startPatrolRun,
+  finishPatrolRun,
+  getPatrolLogsByRun,
+  getPatrolCheckpoints,
+  getGuards,
+  getLatestValidAttendanceForGuard,
+  processAutoClockOuts,
+} from '@/lib/data-service';
+import { validatePatrolAccess } from '@/lib/shift-rules';
 
 export async function GET(req: Request) {
   try {
@@ -35,6 +45,37 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { success: false, message: 'Guard ID and Post ID are required.' },
         { status: 400 }
+      );
+    }
+
+    // Lookup guard and enforce patrol access rules (must be clocked in & before shift end)
+    const allGuards = await getGuards();
+    const guard = allGuards.find((g: any) => g.id.toUpperCase() === guardId.toUpperCase());
+    if (!guard) {
+      return NextResponse.json({ success: false, message: 'Guard record not found.' }, { status: 404 });
+    }
+
+    await processAutoClockOuts(guard.id);
+    const latestValid = await getLatestValidAttendanceForGuard(guard.id);
+    const isClockedIn = latestValid?.type === 'CLOCK_IN';
+
+    const patrolCheck = validatePatrolAccess(
+      new Date(),
+      isClockedIn,
+      latestValid ? new Date(latestValid.timestamp) : null,
+      guard.shiftStart,
+      guard.shiftEnd
+    );
+
+    if (!patrolCheck.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          blocked: true,
+          reason: patrolCheck.reason,
+          message: patrolCheck.message,
+        },
+        { status: 403 }
       );
     }
 

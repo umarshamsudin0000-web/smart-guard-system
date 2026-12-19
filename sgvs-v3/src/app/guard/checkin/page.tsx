@@ -17,12 +17,13 @@ import {
   ShieldAlert,
   BookOpen,
   X,
+  Lock,
 } from 'lucide-react';
 import OfflineBanner from '@/components/OfflineBanner';
 import CameraCapture from '@/components/CameraCapture';
 import { calculateDistance } from '@/lib/geofence';
 import { saveToOfflineQueue } from '@/lib/offline-sync';
-import { validateClockInSchedule, evaluateClockOutSchedule } from '@/lib/shift-rules';
+import { validateClockInSchedule, evaluateClockOutSchedule, validatePatrolAccess } from '@/lib/shift-rules';
 
 interface GuardSession {
   id: string;
@@ -476,6 +477,33 @@ export default function GuardCheckin() {
     todayRecord.isClockedIn && todayRecord.clockInTime
       ? evaluateClockOutSchedule(nowTick, new Date(todayRecord.clockInTime), guard.shiftStart, guard.shiftEnd)
       : null;
+  const patrolAccess = validatePatrolAccess(
+    nowTick,
+    todayRecord.isClockedIn,
+    todayRecord.clockInTime ? new Date(todayRecord.clockInTime) : null,
+    guard.shiftStart,
+    guard.shiftEnd
+  );
+
+  const handleStartPatrolTour = () => {
+    const liveCheck = validatePatrolAccess(
+      new Date(),
+      todayRecord.isClockedIn,
+      todayRecord.clockInTime ? new Date(todayRecord.clockInTime) : null,
+      guard.shiftStart,
+      guard.shiftEnd
+    );
+    if (!liveCheck.allowed) {
+      setPopupAlert({
+        badge: liveCheck.reason === 'NOT_CLOCKED_IN' ? 'CLOCK IN REQUIRED' : 'SHIFT ENDED',
+        title: 'Start Patrol Tour Blocked',
+        message: liveCheck.message,
+        variant: 'warning',
+      });
+      return;
+    }
+    router.push('/guard/patrol');
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between max-w-md mx-auto w-full text-slate-900 shadow-xl">
@@ -691,32 +719,67 @@ export default function GuardCheckin() {
         </div>
 
         {/* PATROL TOUR CARD */}
-        <div className="bg-gradient-to-tr from-sky-50 via-white to-emerald-50 rounded-3xl p-5 border border-sky-200 shadow-xs space-y-3">
+        <div
+          className={`rounded-3xl p-5 border shadow-xs space-y-3 ${
+            patrolAccess.allowed
+              ? 'bg-gradient-to-tr from-sky-50 via-white to-emerald-50 border-sky-200'
+              : 'bg-slate-50 border-slate-200'
+          }`}
+        >
           <div className="flex items-start justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-2xl bg-sky-600 text-white flex items-center justify-center shadow-xs">
-                <Compass className="w-5 h-5" />
+              <div
+                className={`w-10 h-10 rounded-2xl flex items-center justify-center shadow-xs ${
+                  patrolAccess.allowed ? 'bg-sky-600 text-white' : 'bg-slate-300 text-slate-600'
+                }`}
+              >
+                {patrolAccess.allowed ? <Compass className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
               </div>
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Waypoint Patrol Rounds</h3>
                 <p className="text-[11px] text-slate-500">Scheduled perimeter checks & inspections</p>
               </div>
             </div>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-800">
-              Active Module
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                patrolAccess.allowed
+                  ? 'bg-sky-100 text-sky-800'
+                  : 'bg-amber-100 text-amber-800'
+              }`}
+            >
+              {patrolAccess.allowed
+                ? 'Active Module'
+                : patrolAccess.reason === 'NOT_CLOCKED_IN'
+                ? 'Clock-In Required'
+                : 'Shift Ended'}
             </span>
           </div>
 
           <p className="text-xs text-slate-600 leading-relaxed">
-            Verify assigned waypoints sequentially, audit inspection tasks, and capture geotagged photo proof.
+            {patrolAccess.allowed
+              ? 'Verify assigned waypoints sequentially, audit inspection tasks, and capture geotagged photo proof.'
+              : patrolAccess.message}
           </p>
 
           <button
-            onClick={() => router.push('/guard/patrol')}
-            className="w-full py-3 rounded-xl bg-sky-600 hover:bg-sky-700 active:scale-95 text-white font-bold text-xs shadow-sm transition flex items-center justify-center gap-2"
+            onClick={handleStartPatrolTour}
+            className={`w-full py-3 rounded-xl font-bold text-xs shadow-sm transition flex items-center justify-center gap-2 ${
+              patrolAccess.allowed
+                ? 'bg-sky-600 hover:bg-sky-700 active:scale-95 text-white'
+                : 'bg-slate-200 hover:bg-slate-300 text-slate-600'
+            }`}
           >
-            <span>Start Patrol Tour</span>
-            <ArrowRight className="w-4 h-4" />
+            {patrolAccess.allowed ? (
+              <>
+                <span>Start Patrol Tour</span>
+                <ArrowRight className="w-4 h-4" />
+              </>
+            ) : (
+              <>
+                <Lock className="w-3.5 h-3.5" />
+                <span>Start Patrol Tour (Locked)</span>
+              </>
+            )}
           </button>
         </div>
       </main>

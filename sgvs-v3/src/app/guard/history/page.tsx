@@ -2,7 +2,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, CheckCircle2, AlertTriangle, Clock, MapPin, RefreshCw, Eye, Compass, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Clock, MapPin, RefreshCw, Eye, Compass } from 'lucide-react';
+import GuardLanguageSwitcher from '@/components/GuardLanguageSwitcher';
+import { useGuardLanguage } from '@/lib/guard-i18n';
 
 interface AttendanceLog {
   id: string;
@@ -19,6 +21,7 @@ interface AttendanceLog {
 
 export default function GuardHistory() {
   const router = useRouter();
+  const { t } = useGuardLanguage();
   const [logs, setLogs] = useState<AttendanceLog[]>([]);
   const [patrols, setPatrols] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<'attendance' | 'patrols'>('attendance');
@@ -56,16 +59,21 @@ export default function GuardHistory() {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between max-w-md mx-auto w-full text-slate-900 shadow-xl">
       {/* Top Bar */}
-      <header className="px-4 py-3.5 bg-white border-b border-slate-200 flex items-center justify-between sticky top-0 z-20 shadow-xs">
-        <button
-          onClick={() => router.push('/guard/checkin')}
-          className="flex items-center gap-1.5 text-xs text-sky-700 font-bold hover:text-sky-800"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Back</span>
-        </button>
-        <h1 className="text-xs font-bold text-slate-900">Activity History</h1>
-        <div className="w-10"></div>
+      <header className="px-4 py-3 bg-white border-b border-slate-200 sticky top-0 z-20 shadow-xs space-y-2">
+        <div className="flex items-center justify-between">
+          <button
+            onClick={() => router.push('/guard/checkin')}
+            className="flex items-center gap-1.5 text-xs text-sky-700 font-bold hover:text-sky-800"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>{t('back')}</span>
+          </button>
+          <h1 className="text-xs font-bold text-slate-900">{t('activityHistory')}</h1>
+          <div className="w-10"></div>
+        </div>
+        <div className="flex justify-end">
+          <GuardLanguageSwitcher compact />
+        </div>
       </header>
 
       {/* Tabs */}
@@ -77,7 +85,7 @@ export default function GuardHistory() {
               activeTab === 'attendance' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
             }`}
           >
-            Attendance ({logs.length})
+            {t('tabAttendance', { count: logs.length })}
           </button>
           <button
             onClick={() => setActiveTab('patrols')}
@@ -85,7 +93,7 @@ export default function GuardHistory() {
               activeTab === 'patrols' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
             }`}
           >
-            Patrol Tours ({patrols.length})
+            {t('tabPatrols', { count: patrols.length })}
           </button>
         </div>
       </div>
@@ -95,14 +103,14 @@ export default function GuardHistory() {
         {loading ? (
           <div className="py-20 text-center text-slate-400">
             <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-sky-600" />
-            <p className="text-xs font-medium">Loading activity records...</p>
+            <p className="text-xs font-medium">{t('loadingHistory')}</p>
           </div>
         ) : activeTab === 'attendance' ? (
           logs.length === 0 ? (
             <div className="py-16 text-center text-slate-400 bg-white rounded-3xl border border-slate-200 p-6">
               <Clock className="w-10 h-10 mx-auto mb-2 text-slate-300" />
-              <p className="text-xs font-bold text-slate-700">No Attendance Records</p>
-              <p className="text-[11px] text-slate-400 mt-0.5">Perform your first Clock-In on the check-in screen.</p>
+              <p className="text-xs font-bold text-slate-700">{t('noAttendanceTitle')}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">{t('noAttendanceDesc')}</p>
             </div>
           ) : (
             logs.map((log) => {
@@ -127,12 +135,12 @@ export default function GuardHistory() {
                         }`}
                       >
                         {log.type === 'CLOCK_IN'
-                          ? 'Shift Clock In'
+                          ? t('typeClockIn')
                           : log.type === 'CLOCK_IN_ATTEMPT'
-                          ? 'Blocked Clock-In'
+                          ? t('typeBlockedClockIn')
                           : log.type === 'CLOCK_OUT_ATTEMPT'
-                          ? 'Blocked Early Out'
-                          : 'Shift Clock Out'}
+                          ? t('typeBlockedEarlyOut')
+                          : t('typeClockOut')}
                       </span>
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -154,15 +162,15 @@ export default function GuardHistory() {
 
                     <h4 className="text-xs font-bold text-slate-900">{log.postName}</h4>
 
-                    <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                    <div className="flex items-center gap-2 text-[11px] text-slate-500 flex-wrap">
                       <span className="flex items-center gap-1">
                         <MapPin className="w-3 h-3 text-slate-400" />
-                        {Math.round(log.distanceFromCenter)}m from center
+                        {Math.round(log.distanceFromCenter)}m {t('fromPostCenter')}
                       </span>
                       {log.isWithinGeofence === 1 ? (
-                        <span className="text-emerald-700 font-semibold">• Within Fence</span>
+                        <span className="text-emerald-700 font-semibold">{t('withinFence')}</span>
                       ) : (
-                        <span className="text-rose-600 font-semibold">• Outside Fence</span>
+                        <span className="text-rose-600 font-semibold">{t('outsideFence')}</span>
                       )}
                     </div>
                   </div>
@@ -185,8 +193,8 @@ export default function GuardHistory() {
         ) : patrols.length === 0 ? (
           <div className="py-16 text-center text-slate-400 bg-white rounded-3xl border border-slate-200 p-6">
             <Compass className="w-10 h-10 mx-auto mb-2 text-slate-300" />
-            <p className="text-xs font-bold text-slate-700">No Patrol Tours Yet</p>
-            <p className="text-[11px] text-slate-400 mt-0.5">Start your first waypoint tour on the check-in screen.</p>
+            <p className="text-xs font-bold text-slate-700">{t('noPatrolsTitle')}</p>
+            <p className="text-[11px] text-slate-400 mt-0.5">{t('noPatrolsDesc')}</p>
           </div>
         ) : (
           patrols.map((run) => {
@@ -211,14 +219,14 @@ export default function GuardHistory() {
                         : 'bg-sky-50 text-sky-700 border border-sky-200'
                     }`}
                   >
-                    {isDone ? 'Completed' : 'In Progress'}
+                    {isDone ? t('statusCompleted') : t('statusInProgress')}
                   </span>
                 </div>
 
                 <h4 className="text-xs font-bold text-slate-900">{run.postName}</h4>
 
                 <div className="flex items-center justify-between text-[11px] text-slate-600">
-                  <span>Waypoints Verified:</span>
+                  <span>{t('waypointsVerified')}</span>
                   <span className="font-bold text-slate-900">
                     {run.completedCheckpoints} / {run.totalCheckpoints}
                   </span>
@@ -240,9 +248,9 @@ export default function GuardHistory() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-3">
-              <h3 className="text-xs font-bold text-slate-900">Security Verification Proof</h3>
+              <h3 className="text-xs font-bold text-slate-900">{t('photoProofTitle')}</h3>
               <button onClick={() => setSelectedSelfie(null)} className="text-xs text-slate-400 hover:text-slate-600">
-                Close ✕
+                {t('close')}
               </button>
             </div>
             <img src={selectedSelfie} alt="Verification audit" className="w-full rounded-2xl" />

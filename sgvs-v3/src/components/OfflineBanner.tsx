@@ -3,8 +3,10 @@
 import React, { useState, useEffect } from 'react';
 import { Wifi, WifiOff, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { getOfflineQueue, syncOfflineQueue } from '@/lib/offline-sync';
+import { useGuardLanguage } from '@/lib/guard-i18n';
 
 export default function OfflineBanner({ onSyncComplete }: { onSyncComplete?: () => void }) {
+  const { t } = useGuardLanguage();
   const [isOnline, setIsOnline] = useState(true);
   const [pendingCount, setPendingCount] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -30,7 +32,7 @@ export default function OfflineBanner({ onSyncComplete }: { onSyncComplete?: () 
         setIsSyncing(false);
         checkStatus();
         if (res.count > 0) {
-          setSyncSuccessMsg(`${res.count} offline record(s) synced successfully!`);
+          setSyncSuccessMsg(t('syncSuccessMsg', { count: res.count }));
           setTimeout(() => setSyncSuccessMsg(null), 4000);
           if (onSyncComplete) onSyncComplete();
         }
@@ -59,7 +61,7 @@ export default function OfflineBanner({ onSyncComplete }: { onSyncComplete?: () 
     setIsSyncing(false);
     checkStatus();
     if (res.count > 0) {
-      setSyncSuccessMsg(`${res.count} record(s) synced to server!`);
+      setSyncSuccessMsg(t('syncSuccessMsg', { count: res.count }));
       setTimeout(() => setSyncSuccessMsg(null), 4000);
       if (onSyncComplete) onSyncComplete();
     }
@@ -85,13 +87,13 @@ export default function OfflineBanner({ onSyncComplete }: { onSyncComplete?: () 
           <div className="flex items-center gap-2">
             <WifiOff className="w-4 h-4 text-amber-600 animate-pulse" />
             <div>
-              <p className="font-bold">Offline Mode Active</p>
-              <p className="text-[11px] text-amber-700">Records are queued locally on your device and will auto-sync once connected.</p>
+              <p className="font-bold">{t('offlineModeActive')}</p>
+              <p className="text-[11px] text-amber-700">{t('offlineModeDesc')}</p>
             </div>
           </div>
           {pendingCount > 0 && (
             <span className="bg-amber-200 text-amber-900 px-2 py-0.5 rounded-full font-bold text-[10px]">
-              {pendingCount} queued
+              {t('offlineQueuedCount', { count: pendingCount })}
             </span>
           )}
         </div>
@@ -102,7 +104,7 @@ export default function OfflineBanner({ onSyncComplete }: { onSyncComplete?: () 
           <div className="flex items-center gap-2">
             <Wifi className="w-4 h-4 text-sky-600" />
             <div>
-              <p className="font-bold">Connection Restored ({pendingCount} pending record{pendingCount > 1 ? 's' : ''})</p>
+              <p className="font-bold">{t('connectionRestored', { count: pendingCount })}</p>
             </div>
           </div>
           <button
@@ -111,7 +113,7 @@ export default function OfflineBanner({ onSyncComplete }: { onSyncComplete?: () 
             className="bg-sky-600 hover:bg-sky-700 text-white px-3 py-1 rounded-lg font-bold text-xs flex items-center gap-1.5 transition active:scale-95 disabled:opacity-50"
           >
             <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
-            {isSyncing ? 'Syncing...' : 'Sync Now'}
+            {isSyncing ? t('btnSyncing') : t('btnSyncNow')}
           </button>
         </div>
       )}

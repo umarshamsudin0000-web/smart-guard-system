@@ -21,9 +21,16 @@ import {
 } from 'lucide-react';
 import OfflineBanner from '@/components/OfflineBanner';
 import CameraCapture from '@/components/CameraCapture';
+import GuardLanguageSwitcher from '@/components/GuardLanguageSwitcher';
 import { calculateDistance } from '@/lib/geofence';
 import { saveToOfflineQueue } from '@/lib/offline-sync';
-import { validateClockInSchedule, evaluateClockOutSchedule, validatePatrolAccess } from '@/lib/shift-rules';
+import {
+  validateClockInSchedule,
+  evaluateClockOutSchedule,
+  validatePatrolAccess,
+  formatTimeInShiftZone,
+} from '@/lib/shift-rules';
+import { useGuardLanguage } from '@/lib/guard-i18n';
 
 interface GuardSession {
   id: string;
@@ -48,6 +55,7 @@ interface PopupAlert {
 
 export default function GuardCheckin() {
   const router = useRouter();
+  const { t } = useGuardLanguage();
   const [guard, setGuard] = useState<GuardSession | null>(null);
 
   // Real GPS State
@@ -57,7 +65,7 @@ export default function GuardCheckin() {
   const [distance, setDistance] = useState<number | null>(null);
   const [isWithin, setIsWithin] = useState<boolean>(false);
   const [gpsLoading, setGpsLoading] = useState(false);
-  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [gpsErrorKey, setGpsErrorKey] = useState<'gpsUnavailable' | 'gpsUnsupported' | null>(null);
 
   // Live clock tick (updates shift window hint every 30s)
   const [nowTick, setNowTick] = useState<Date>(() => new Date());
@@ -96,7 +104,6 @@ export default function GuardCheckin() {
       const parsed: GuardSession = JSON.parse(raw);
       setGuard(parsed);
 
-      // Refresh latest post radius, coordinates & shift hours from server
       fetch('/api/guards')
         .then((res) => res.json())
         .then((data) => {
@@ -132,7 +139,7 @@ export default function GuardCheckin() {
       if (!g) return;
 
       setGpsLoading(true);
-      setGpsError(null);
+      setGpsErrorKey(null);
 
       if (typeof window !== 'undefined' && 'geolocation' in navigator) {
         navigator.geolocation.getCurrentPosition(
@@ -157,7 +164,7 @@ export default function GuardCheckin() {
             setCurrentLng(null);
             setDistance(null);
             setIsWithin(false);
-            setGpsError('GPS signal unavailable. Please enable Location on your device and tap Refresh GPS.');
+            setGpsErrorKey('gpsUnavailable');
           },
           { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
         );
@@ -167,7 +174,7 @@ export default function GuardCheckin() {
         setCurrentLng(null);
         setDistance(null);
         setIsWithin(false);
-        setGpsError('Geolocation is not supported by your browser.');
+        setGpsErrorKey('gpsUnsupported');
       }
     },
     [guard]
@@ -178,7 +185,6 @@ export default function GuardCheckin() {
       const res = await fetch(`/api/attendance?guardId=${guardId}&limit=10`);
       const data = await res.json();
       if (data.success && Array.isArray(data.logs)) {
-        // Only consider actual CLOCK_IN / CLOCK_OUT records (ignore blocked CLOCK_IN_ATTEMPT alerts)
         const latestValid = data.logs.find((l: any) => l.type === 'CLOCK_IN' || l.type === 'CLOCK_OUT');
         if (latestValid) {
           const isClockedIn = latestValid.type === 'CLOCK_IN';
@@ -231,19 +237,25 @@ export default function GuardCheckin() {
       });
       const data = await res.json();
       setPopupAlert({
-        badge: 'ADMIN ALERTED',
-        title: 'Outside Post Area — Clock-In Blocked',
-        message:
-          data.message ||
-          `You must be inside ${g.postName} (within ${g.postRadius}m) to clock in. You are currently ${dist}m away. Admin has been alerted about your out-of-bounds attempt.`,
+        badge: t('badgeAdminAlerted'),
+        title: t('titleOutOfBounds'),
+        message: t('msgOutOfBounds', {
+          post: g.postName,
+          radius: data.radius ?? g.postRadius,
+          distance: data.distance ?? dist,
+        }),
         variant: 'danger',
         showRefreshGps: true,
       });
     } catch {
       setPopupAlert({
-        badge: 'OUTSIDE POST AREA',
-        title: 'Clock-In Blocked',
-        message: `You must be inside ${g.postName} (within ${g.postRadius}m) to clock in. You are currently ${dist}m away.`,
+        badge: t('badgeOutOfBounds'),
+        title: t('titleOutOfBounds'),
+        message: t('msgOutOfBounds', {
+          post: g.postName,
+          radius: g.postRadius,
+          distance: dist,
+        }),
         variant: 'danger',
         showRefreshGps: true,
       });
@@ -253,7 +265,7 @@ export default function GuardCheckin() {
   };
 
   // Report early clock-out attempt to backend so Admin is immediately alerted (EARLY_OUT)
-  const reportEarlyClockOutAttempt = async (g: GuardSession, allowedFromTime: string, fallbackMessage: string) => {
+  const reportEarlyClockOutAttempt = async (g: GuardSession, allowedFromTime: string) => {
     setIsSubmitting(true);
     try {
       const res = await fetch('/api/attendance', {
@@ -273,18 +285,16 @@ export default function GuardCheckin() {
       });
       const data = await res.json();
       setPopupAlert({
-        badge: 'ADMIN ALERTED • EARLY_OUT',
-        title: 'Early Clock-Out Blocked',
-        message:
-          data.message ||
-          `You can only clock out 5 minutes before your shift ends (from ${allowedFromTime}). Admin has been alerted about this EARLY_OUT attempt.`,
+        badge: t('badgeEarlyOut'),
+        title: t('titleEarlyOut'),
+        message: t('msgEarlyOut', { time: data.allowedFromTime || allowedFromTime }),
         variant: 'danger',
       });
     } catch {
       setPopupAlert({
-        badge: 'EARLY_OUT BLOCKED',
-        title: 'Early Clock-Out Blocked',
-        message: fallbackMessage,
+        badge: t('badgeEarlyOut'),
+        title: t('titleEarlyOut'),
+        message: t('msgEarlyOut', { time: allowedFromTime }),
         variant: 'danger',
       });
     } finally {
@@ -297,31 +307,34 @@ export default function GuardCheckin() {
     setFeedbackMsg(null);
 
     if (type === 'CLOCK_IN') {
-      // Require live GPS before clock-in
       if (currentLat === null || currentLng === null || distance === null) {
         setPopupAlert({
-          badge: 'GPS REQUIRED',
-          title: 'Location Signal Needed',
-          message: 'Unable to detect your GPS location. Please turn on Location Services and tap Refresh GPS before clocking in.',
+          badge: t('badgeGpsRequired'),
+          title: t('titleGpsRequired'),
+          message: t('msgGpsRequired'),
           variant: 'warning',
           showRefreshGps: true,
         });
         return;
       }
 
-      // Rule 1: Block clock-in outside post perimeter, show popup & alert Admin immediately
       if (!isWithin) {
         await reportOutOfBoundsAttempt(guard, currentLat, currentLng, distance);
         return;
       }
 
-      // Rules 2, 3, 4: Validate shift schedule window before taking selfie
       const scheduleCheck = validateClockInSchedule(new Date(), guard.shiftStart, guard.shiftEnd);
       if (!scheduleCheck.allowed) {
+        const openTime = scheduleCheck.shiftWindow
+          ? formatTimeInShiftZone(scheduleCheck.shiftWindow.earlyClockInStart)
+          : guard.shiftStart;
         setPopupAlert({
-          badge: 'OUTSIDE SHIFT HOURS',
-          title: 'Clock-In Not Allowed',
-          message: scheduleCheck.message,
+          badge: t('badgeOutsideShift'),
+          title: t('titleOutsideShift'),
+          message: t('msgOutsideShift', {
+            shift: `${guard.shiftStart} - ${guard.shiftEnd}`,
+            time: openTime,
+          }),
           variant: 'warning',
         });
         return;
@@ -329,18 +342,16 @@ export default function GuardCheckin() {
     }
 
     if (type === 'CLOCK_OUT') {
-      // Rule 5: Cannot clock out without clocking in first
       if (!todayRecord.isClockedIn) {
         setPopupAlert({
-          badge: 'NOT CLOCKED IN',
-          title: 'Clock-Out Not Allowed',
-          message: 'You cannot clock out because you have not clocked in yet.',
+          badge: t('badgeNotClockedIn'),
+          title: t('titleNotClockedIn'),
+          message: t('msgNotClockedIn'),
           variant: 'warning',
         });
         return;
       }
 
-      // Rule 6: Block early clock-out before (shiftEnd - 5m), show popup & alert Admin as EARLY_OUT
       if (todayRecord.clockInTime) {
         const outCheck = evaluateClockOutSchedule(
           new Date(),
@@ -349,7 +360,7 @@ export default function GuardCheckin() {
           guard.shiftEnd
         );
         if (!outCheck.allowed && outCheck.status === 'EARLY_OUT') {
-          await reportEarlyClockOutAttempt(guard, outCheck.allowedFromTime, outCheck.message);
+          await reportEarlyClockOutAttempt(guard, outCheck.allowedFromTime);
           return;
         }
       }
@@ -382,13 +393,12 @@ export default function GuardCheckin() {
       clientTimestamp: new Date().toISOString(),
     };
 
-    // If Offline, store in device queue (only for actions already validated above)
     if (!navigator.onLine) {
       saveToOfflineQueue(payload);
       setIsSubmitting(false);
       setFeedbackMsg({
         type: 'warning',
-        text: 'Device is offline. Attendance record saved locally and will auto-sync once connected.',
+        text: t('msgOfflineQueued'),
       });
       setTodayRecord({
         isClockedIn: actionType === 'CLOCK_IN',
@@ -410,36 +420,70 @@ export default function GuardCheckin() {
       if (data.success) {
         const logStatus = data.log?.status;
         const isWarnStatus = logStatus === 'LATE_IN' || logStatus === 'LATE_OUT' || logStatus === 'AUTO_OUT';
+        let translatedSuccess = data.message;
+        if (actionType === 'CLOCK_IN') {
+          translatedSuccess = logStatus === 'LATE_IN' ? t('msgClockInSuccessLate') : t('msgClockInSuccessOnTime');
+        } else {
+          translatedSuccess =
+            logStatus === 'AUTO_OUT'
+              ? t('msgClockOutSuccessAuto')
+              : logStatus === 'LATE_OUT'
+              ? t('msgClockOutSuccessLate')
+              : t('msgClockOutSuccessOnTime');
+        }
         setFeedbackMsg({
           type: isWarnStatus ? 'warning' : 'success',
-          text: data.message,
+          text: translatedSuccess,
         });
         await checkRecentAttendance(guard.id);
       } else if (data.blocked) {
-        // Server enforced block (out-of-bounds, early clock-out, outside shift, already auto-clocked-out, not clocked in)
         const isDanger =
           data.reason === 'OUT_OF_BOUNDS' ||
           data.reason === 'MOCK_LOCATION' ||
           data.reason === 'EARLY_OUT';
 
+        const shiftStr = `${guard.shiftStart} - ${guard.shiftEnd}`;
+        let translatedMsg = data.message || t('titleActionBlocked');
+        if (data.reason === 'OUT_OF_BOUNDS') {
+          translatedMsg = t('msgOutOfBounds', {
+            post: guard.postName,
+            radius: data.radius ?? guard.postRadius,
+            distance: data.distance ?? distance ?? 0,
+          });
+        } else if (data.reason === 'MOCK_LOCATION') {
+          translatedMsg = t('msgMockLocation');
+        } else if (data.reason === 'EARLY_OUT') {
+          translatedMsg = t('msgEarlyOut', { time: data.allowedFromTime || guard.shiftEnd });
+        } else if (data.reason === 'OUTSIDE_SHIFT') {
+          const check = validateClockInSchedule(new Date(), guard.shiftStart, guard.shiftEnd);
+          const openTime = check.shiftWindow ? formatTimeInShiftZone(check.shiftWindow.earlyClockInStart) : guard.shiftStart;
+          translatedMsg = t('msgOutsideShift', { shift: shiftStr, time: openTime });
+        } else if (data.reason === 'NOT_CLOCKED_IN') {
+          translatedMsg = t('msgNotClockedIn');
+        } else if (data.reason === 'ALREADY_CLOCKED_IN') {
+          translatedMsg = t('msgAlreadyClockedIn');
+        } else if (data.reason === 'ALREADY_AUTO_OUT') {
+          translatedMsg = t('msgAlreadyAutoOut');
+        }
+
         setPopupAlert({
           badge:
             data.reason === 'EARLY_OUT'
-              ? 'ADMIN ALERTED • EARLY_OUT'
+              ? t('badgeEarlyOut')
               : data.reason === 'OUT_OF_BOUNDS' || data.reason === 'MOCK_LOCATION'
-              ? 'ADMIN ALERTED'
+              ? t('badgeAdminAlerted')
               : data.reason === 'OUTSIDE_SHIFT'
-              ? 'OUTSIDE SHIFT HOURS'
-              : 'ACTION BLOCKED',
+              ? t('badgeOutsideShift')
+              : t('badgeActionBlocked'),
           title:
             data.reason === 'EARLY_OUT'
-              ? 'Early Clock-Out Blocked'
+              ? t('titleEarlyOut')
               : data.reason === 'OUT_OF_BOUNDS'
-              ? 'Outside Post Area — Clock-In Blocked'
+              ? t('titleOutOfBounds')
               : data.reason === 'OUTSIDE_SHIFT'
-              ? 'Outside Scheduled Shift'
-              : 'Attendance Action Blocked',
-          message: data.message || 'This attendance action is not permitted.',
+              ? t('titleOutsideShift')
+              : t('titleActionBlocked'),
+          message: translatedMsg,
           variant: isDanger ? 'danger' : 'warning',
           showRefreshGps: data.reason === 'OUT_OF_BOUNDS',
         });
@@ -451,7 +495,7 @@ export default function GuardCheckin() {
       saveToOfflineQueue(payload);
       setFeedbackMsg({
         type: 'warning',
-        text: 'Network error. Attendance queued locally on your phone.',
+        text: t('msgNetworkQueued'),
       });
       setTodayRecord({
         isClockedIn: actionType === 'CLOCK_IN',
@@ -471,7 +515,7 @@ export default function GuardCheckin() {
     );
   }
 
-  // Compute live schedule hint for UI display
+  const shiftLabel = `${guard.shiftStart} - ${guard.shiftEnd}`;
   const clockInPreview = validateClockInSchedule(nowTick, guard.shiftStart, guard.shiftEnd);
   const clockOutPreview =
     todayRecord.isClockedIn && todayRecord.clockInTime
@@ -495,9 +539,12 @@ export default function GuardCheckin() {
     );
     if (!liveCheck.allowed) {
       setPopupAlert({
-        badge: liveCheck.reason === 'NOT_CLOCKED_IN' ? 'CLOCK IN REQUIRED' : 'SHIFT ENDED',
-        title: 'Start Patrol Tour Blocked',
-        message: liveCheck.message,
+        badge: liveCheck.reason === 'NOT_CLOCKED_IN' ? t('badgePatrolClockInReq') : t('badgePatrolShiftEnded'),
+        title: t('titlePatrolBlocked'),
+        message:
+          liveCheck.reason === 'NOT_CLOCKED_IN'
+            ? t('msgPatrolNotClockedIn')
+            : t('msgPatrolShiftEnded', { shift: shiftLabel }),
         variant: 'warning',
       });
       return;
@@ -510,39 +557,48 @@ export default function GuardCheckin() {
       <OfflineBanner onSyncComplete={() => checkRecentAttendance(guard.id)} />
 
       {/* Top Officer Bar */}
-      <header className="px-4 py-3.5 bg-white border-b border-slate-200 flex items-center justify-between sticky top-0 z-20 shadow-xs">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-700 font-extrabold text-xs flex items-center justify-center font-mono border border-sky-100">
-            {guard.id.slice(-3)}
+      <header className="px-4 py-3 bg-white border-b border-slate-200 sticky top-0 z-20 shadow-xs space-y-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-700 font-extrabold text-xs flex items-center justify-center font-mono border border-sky-100 shrink-0">
+              {guard.id.slice(-3)}
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xs font-bold text-slate-900 leading-tight truncate">{guard.name}</h1>
+              <p className="text-[10px] text-slate-500 font-medium truncate">
+                {t('postPrefix')}: {guard.postName}
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-xs font-bold text-slate-900 leading-tight">{guard.name}</h1>
-            <p className="text-[10px] text-slate-500 font-medium">Post: {guard.postName}</p>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <Link
+              href="/admin/guide"
+              className="p-2 text-slate-500 hover:text-sky-600 hover:bg-slate-50 rounded-xl transition"
+              title="System Guide"
+            >
+              <BookOpen className="w-4 h-4" />
+            </Link>
+            <button
+              onClick={() => router.push('/guard/history')}
+              className="p-2 text-slate-500 hover:text-sky-600 hover:bg-slate-50 rounded-xl transition"
+              title={t('activityHistory')}
+            >
+              <History className="w-4 h-4" />
+            </button>
+            <button
+              onClick={handleLogout}
+              className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition"
+              title="Sign Out"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
-          <Link
-            href="/admin/guide"
-            className="p-2 text-slate-500 hover:text-sky-600 hover:bg-slate-50 rounded-xl transition"
-            title="System Guide & Feature Manual"
-          >
-            <BookOpen className="w-4 h-4" />
-          </Link>
-          <button
-            onClick={() => router.push('/guard/history')}
-            className="p-2 text-slate-500 hover:text-sky-600 hover:bg-slate-50 rounded-xl transition"
-            title="Attendance Logs"
-          >
-            <History className="w-4 h-4" />
-          </button>
-          <button
-            onClick={handleLogout}
-            className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition"
-            title="Sign Out"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+        {/* 3-Language Switcher Bar */}
+        <div className="flex items-center justify-end pt-0.5">
+          <GuardLanguageSwitcher compact />
         </div>
       </header>
 
@@ -573,7 +629,7 @@ export default function GuardCheckin() {
           <div className="flex items-center justify-between mb-3">
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
               <MapPin className="w-3.5 h-3.5 text-sky-600" />
-              Live Geofence Radar
+              {t('liveGeofenceRadar')}
             </span>
 
             <button
@@ -582,7 +638,7 @@ export default function GuardCheckin() {
               className="px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-600 font-semibold text-[11px] flex items-center gap-1 border border-slate-200"
             >
               <RefreshCw className={`w-3 h-3 text-sky-600 ${gpsLoading ? 'animate-spin' : ''}`} />
-              Refresh GPS
+              {t('refreshGps')}
             </button>
           </div>
 
@@ -596,10 +652,10 @@ export default function GuardCheckin() {
                 >
                   {distance === null ? '--' : `${distance}m`}
                 </span>
-                <span className="text-xs text-slate-400 font-semibold">from post center</span>
+                <span className="text-xs text-slate-400 font-semibold">{t('fromPostCenter')}</span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Post Fence Limit: <b>{guard.postRadius}m</b> • Accuracy: ±{accuracy}m
+                {t('postFenceLimit')}: <b>{guard.postRadius}m</b> • {t('accuracy')}: ±{accuracy}m
               </p>
             </div>
 
@@ -627,26 +683,26 @@ export default function GuardCheckin() {
             }`}
           >
             {distance === null
-              ? '⏳ Waiting for GPS signal...'
+              ? t('waitingGps')
               : isWithin
-              ? '● Inside Post Geofence Perimeter'
-              : '⛔ Outside Post Area (Clock-In Blocked & Admin Alerted)'}
+              ? t('insidePerimeter')
+              : t('outsidePerimeterBlocked')}
           </div>
 
-          {gpsError && (
-            <p className="text-[10px] text-rose-600 mt-2 text-center font-medium">{gpsError}</p>
+          {gpsErrorKey && (
+            <p className="text-[10px] text-rose-600 mt-2 text-center font-medium">{t(gpsErrorKey)}</p>
           )}
         </div>
 
         {/* Primary Attendance Clock In / Out Action */}
         <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3">
-          <div className="flex items-center justify-between text-xs text-slate-500">
+          <div className="flex items-center justify-between text-xs text-slate-500 gap-2">
             <span className="font-semibold flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-slate-400" />
-              Scheduled Shift: {guard.shiftStart} - {guard.shiftEnd}
+              <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              {t('scheduledShift')}: {shiftLabel}
             </span>
             <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+              className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
                 todayRecord.isClockedIn
                   ? 'bg-emerald-100 text-emerald-800'
                   : todayRecord.status === 'AUTO_OUT'
@@ -655,10 +711,10 @@ export default function GuardCheckin() {
               }`}
             >
               {todayRecord.isClockedIn
-                ? `On Duty (${todayRecord.status || 'ON_TIME'})`
+                ? t('onDuty', { status: todayRecord.status || 'ON_TIME' })
                 : todayRecord.status === 'AUTO_OUT'
-                ? 'Auto Clocked Out'
-                : 'Not Clocked In'}
+                ? t('autoClockedOut')
+                : t('notClockedIn')}
             </span>
           </div>
 
@@ -675,9 +731,9 @@ export default function GuardCheckin() {
             >
               {clockInPreview.allowed
                 ? clockInPreview.status === 'ON_TIME'
-                  ? '✓ Shift clock-in is open — clocking in now counts as ON_TIME.'
-                  : '⏰ Past 5-minute grace period — clocking in now counts as LATE_IN.'
-                : `🔒 Clock-in opens 30 minutes before shift start (${guard.shiftStart} - ${guard.shiftEnd}).`}
+                  ? t('hintClockInOnTime')
+                  : t('hintClockInLate')
+                : t('hintClockInClosed', { shift: shiftLabel })}
             </div>
           ) : (
             <div
@@ -690,10 +746,10 @@ export default function GuardCheckin() {
               }`}
             >
               {clockOutPreview?.status === 'ON_TIME'
-                ? '✓ On-time clock-out window active (5m before to 30m after shift end).'
+                ? t('hintClockOutOnTime')
                 : clockOutPreview?.status === 'EARLY_OUT'
-                ? `🔒 Clock-out opens 5 minutes before shift end (at ${clockOutPreview.allowedFromTime}). Trying earlier will be blocked & flagged as EARLY_OUT.`
-                : '⏰ Past 30-minute clock-out window — clocking out now counts as LATE_OUT. Auto clock-out triggers 4 hours after shift end.'}
+                ? t('hintClockOutEarly', { time: clockOutPreview.allowedFromTime })
+                : t('hintClockOutLate')}
             </div>
           )}
 
@@ -704,7 +760,7 @@ export default function GuardCheckin() {
               className="w-full py-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-extrabold text-sm shadow-md transition flex items-center justify-center gap-2 disabled:opacity-60"
             >
               <CheckCircle className="w-5 h-5" />
-              {isSubmitting ? 'CHECKING...' : 'CLOCK IN (START SHIFT)'}
+              {isSubmitting ? t('btnChecking') : t('btnClockIn')}
             </button>
           ) : (
             <button
@@ -713,7 +769,7 @@ export default function GuardCheckin() {
               className="w-full py-4 rounded-2xl bg-slate-900 hover:bg-slate-800 active:scale-95 text-white font-extrabold text-sm shadow-md transition flex items-center justify-center gap-2 disabled:opacity-60"
             >
               <LogOut className="w-5 h-5 text-amber-400" />
-              {isSubmitting ? 'SUBMITTING...' : 'CLOCK OUT (END SHIFT)'}
+              {isSubmitting ? t('btnSubmitting') : t('btnClockOut')}
             </button>
           )}
         </div>
@@ -726,39 +782,41 @@ export default function GuardCheckin() {
               : 'bg-slate-50 border-slate-200'
           }`}
         >
-          <div className="flex items-start justify-between">
+          <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div
-                className={`w-10 h-10 rounded-2xl flex items-center justify-center shadow-xs ${
+                className={`w-10 h-10 rounded-2xl flex items-center justify-center shadow-xs shrink-0 ${
                   patrolAccess.allowed ? 'bg-sky-600 text-white' : 'bg-slate-300 text-slate-600'
                 }`}
               >
                 {patrolAccess.allowed ? <Compass className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
               </div>
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Waypoint Patrol Rounds</h3>
-                <p className="text-[11px] text-slate-500">Scheduled perimeter checks & inspections</p>
+                <h3 className="text-sm font-bold text-slate-900">{t('patrolTitle')}</h3>
+                <p className="text-[11px] text-slate-500">{t('patrolSubtitle')}</p>
               </div>
             </div>
             <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+              className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
                 patrolAccess.allowed
                   ? 'bg-sky-100 text-sky-800'
                   : 'bg-amber-100 text-amber-800'
               }`}
             >
               {patrolAccess.allowed
-                ? 'Active Module'
+                ? t('patrolActiveBadge')
                 : patrolAccess.reason === 'NOT_CLOCKED_IN'
-                ? 'Clock-In Required'
-                : 'Shift Ended'}
+                ? t('patrolClockInReqBadge')
+                : t('patrolShiftEndedBadge')}
             </span>
           </div>
 
           <p className="text-xs text-slate-600 leading-relaxed">
             {patrolAccess.allowed
-              ? 'Verify assigned waypoints sequentially, audit inspection tasks, and capture geotagged photo proof.'
-              : patrolAccess.message}
+              ? t('patrolActiveDesc')
+              : patrolAccess.reason === 'NOT_CLOCKED_IN'
+              ? t('msgPatrolNotClockedIn')
+              : t('msgPatrolShiftEnded', { shift: shiftLabel })}
           </p>
 
           <button
@@ -771,13 +829,13 @@ export default function GuardCheckin() {
           >
             {patrolAccess.allowed ? (
               <>
-                <span>Start Patrol Tour</span>
+                <span>{t('btnStartPatrol')}</span>
                 <ArrowRight className="w-4 h-4" />
               </>
             ) : (
               <>
                 <Lock className="w-3.5 h-3.5" />
-                <span>Start Patrol Tour (Locked)</span>
+                <span>{t('btnStartPatrolLocked')}</span>
               </>
             )}
           </button>
@@ -786,10 +844,10 @@ export default function GuardCheckin() {
 
       {/* Footer Info */}
       <footer className="p-4 text-center text-[10px] text-slate-400 border-t border-slate-100 bg-white">
-        SGVS Real-Time Guard Client • High-Accuracy GPS Enabled
+        {t('footerText')}
       </footer>
 
-      {/* Popup Alert Modal (Out-of-Bounds / Outside Shift / Not Clocked In) */}
+      {/* Popup Alert Modal */}
       {popupAlert && (
         <div
           className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4"
@@ -848,7 +906,7 @@ export default function GuardCheckin() {
                   className="flex-1 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 transition"
                 >
                   <RefreshCw className="w-3.5 h-3.5 text-sky-600" />
-                  Refresh GPS
+                  {t('refreshGps')}
                 </button>
               )}
               <button
@@ -860,7 +918,7 @@ export default function GuardCheckin() {
                     : 'bg-slate-900 hover:bg-slate-800'
                 }`}
               >
-                OK, Understood
+                {t('btnOkUnderstood')}
               </button>
             </div>
           </div>
@@ -870,7 +928,7 @@ export default function GuardCheckin() {
       {/* Camera Capture Modal */}
       {isCameraOpen && (
         <CameraCapture
-          title={actionType === 'CLOCK_IN' ? 'Clock-In Selfie Proof' : 'Clock-Out Selfie Proof'}
+          title={actionType === 'CLOCK_IN' ? t('cameraTitleClockIn') : t('cameraTitleClockOut')}
           initialFacingMode="user"
           watermarkData={{
             guardName: guard.name,

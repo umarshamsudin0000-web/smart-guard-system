@@ -3,9 +3,12 @@
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { ShieldCheck, Lock, User, ArrowRight, CheckSquare, Square } from 'lucide-react';
+import GuardLanguageSwitcher from '@/components/GuardLanguageSwitcher';
+import { useGuardLanguage } from '@/lib/guard-i18n';
 
 export default function GuardLogin() {
   const router = useRouter();
+  const { t } = useGuardLanguage();
   const [guardId, setGuardId] = useState('');
   const [pin, setPin] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
@@ -33,11 +36,11 @@ export default function GuardLogin() {
     setErrorMsg('');
 
     if (!guardId.trim()) {
-      setErrorMsg('Please enter your Officer ID.');
+      setErrorMsg(t('errEnterId'));
       return;
     }
     if (!pin.trim()) {
-      setErrorMsg('Please enter your 4-digit PIN.');
+      setErrorMsg(t('errEnterPin'));
       return;
     }
 
@@ -61,10 +64,10 @@ export default function GuardLogin() {
         }
         router.push('/guard/checkin');
       } else {
-        setErrorMsg(data.message || 'Authentication failed. Please verify credentials.');
+        setErrorMsg(t('errAuthFailed'));
       }
     } catch (err: any) {
-      setErrorMsg('Connection error: ' + err.message);
+      setErrorMsg(t('errConnection', { msg: err.message }));
     } finally {
       setIsLoading(false);
     }
@@ -72,15 +75,21 @@ export default function GuardLogin() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between p-4 sm:p-6 text-slate-900 max-w-md mx-auto w-full">
-      {/* Top Brand */}
-      <div className="pt-10 pb-6 text-center">
-        <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-tr from-sky-600 to-emerald-500 p-0.5 shadow-md shadow-sky-600/10 mb-3 flex items-center justify-center">
-          <div className="w-full h-full bg-white rounded-[14px] flex items-center justify-center">
-            <ShieldCheck className="w-7 h-7 text-sky-600" />
-          </div>
+      {/* Top Language Bar + Brand */}
+      <div>
+        <div className="flex justify-center pt-2">
+          <GuardLanguageSwitcher />
         </div>
-        <h1 className="text-xl font-black tracking-tight text-slate-900">SMART GUARD</h1>
-        <p className="text-xs text-slate-500 mt-0.5">Field Attendance & Waypoint Patrol Portal</p>
+
+        <div className="pt-8 pb-6 text-center">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-tr from-sky-600 to-emerald-500 p-0.5 shadow-md shadow-sky-600/10 mb-3 flex items-center justify-center">
+            <div className="w-full h-full bg-white rounded-[14px] flex items-center justify-center">
+              <ShieldCheck className="w-7 h-7 text-sky-600" />
+            </div>
+          </div>
+          <h1 className="text-xl font-black tracking-tight text-slate-900">{t('appTitle')}</h1>
+          <p className="text-xs text-slate-500 mt-0.5">{t('appSubtitle')}</p>
+        </div>
       </div>
 
       {/* Login Card */}
@@ -94,7 +103,7 @@ export default function GuardLogin() {
 
           <div>
             <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-              Officer ID
+              {t('officerIdLabel')}
             </label>
             <div className="relative">
               <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -102,7 +111,7 @@ export default function GuardLogin() {
                 type="text"
                 value={guardId}
                 onChange={(e) => setGuardId(e.target.value.toUpperCase())}
-                placeholder="e.g. SG-101"
+                placeholder={t('officerIdPlaceholder')}
                 className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500 rounded-2xl py-3 pl-10 pr-4 text-xs font-bold tracking-wider text-slate-900 placeholder-slate-400 outline-none transition"
               />
             </div>
@@ -110,7 +119,7 @@ export default function GuardLogin() {
 
           <div>
             <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-              Security PIN
+              {t('pinLabel')}
             </label>
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -135,7 +144,7 @@ export default function GuardLogin() {
             ) : (
               <Square className="w-4 h-4 text-slate-400" />
             )}
-            <span className="text-xs text-slate-600 font-medium">Remember this device</span>
+            <span className="text-xs text-slate-600 font-medium">{t('rememberDevice')}</span>
           </div>
 
           <button
@@ -143,7 +152,7 @@ export default function GuardLogin() {
             disabled={isLoading}
             className="w-full py-3.5 rounded-2xl bg-sky-600 hover:bg-sky-700 active:bg-sky-800 text-white font-extrabold text-sm shadow-sm transition flex items-center justify-center gap-2 disabled:opacity-50 mt-1"
           >
-            {isLoading ? 'Authenticating...' : 'Sign In'}
+            {isLoading ? t('authenticating') : t('signIn')}
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
@@ -155,7 +164,7 @@ export default function GuardLogin() {
           href="/admin"
           className="text-xs text-slate-500 hover:text-slate-800 transition font-medium underline underline-offset-4"
         >
-          Operations & Supervisor Portal →
+          {t('opsPortalLink')}
         </a>
       </div>
     </div>

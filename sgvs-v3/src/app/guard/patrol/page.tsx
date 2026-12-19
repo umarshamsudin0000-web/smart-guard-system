@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  Compass,
   ArrowLeft,
   CheckCircle2,
   AlertTriangle,
@@ -11,16 +10,15 @@ import {
   CheckSquare,
   Square,
   Clock,
-  ShieldCheck,
   MapPin,
-  RefreshCw,
   AlertOctagon,
-  ChevronRight,
   X,
   Lock,
 } from 'lucide-react';
 import CameraCapture from '@/components/CameraCapture';
+import GuardLanguageSwitcher from '@/components/GuardLanguageSwitcher';
 import { calculateDistance } from '@/lib/geofence';
+import { useGuardLanguage } from '@/lib/guard-i18n';
 
 interface GuardSession {
   id: string;
@@ -30,6 +28,8 @@ interface GuardSession {
   postLat: number;
   postLng: number;
   postRadius: number;
+  shiftStart?: string;
+  shiftEnd?: string;
 }
 
 interface Checkpoint {
@@ -44,6 +44,7 @@ interface Checkpoint {
 
 export default function GuardPatrolScreen() {
   const router = useRouter();
+  const { t } = useGuardLanguage();
   const [guard, setGuard] = useState<GuardSession | null>(null);
 
   // Patrol Tour State
@@ -51,7 +52,6 @@ export default function GuardPatrolScreen() {
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [completedIds, setCompletedIds] = useState<Set<string>>(new Set());
-  const [tourStartTime, setTourStartTime] = useState<Date>(new Date());
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   // Checklist Tasks completed for active checkpoint
@@ -60,7 +60,6 @@ export default function GuardPatrolScreen() {
   // Real GPS State
   const [currentLat, setCurrentLat] = useState<number | null>(null);
   const [currentLng, setCurrentLng] = useState<number | null>(null);
-  const [accuracy, setAccuracy] = useState<number>(5);
   const [distanceToActive, setDistanceToActive] = useState<number>(0);
   const [isWithinCp, setIsWithinCp] = useState<boolean>(true);
 
@@ -70,7 +69,8 @@ export default function GuardPatrolScreen() {
   const [incidentNotes, setIncidentNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [tourFinishedModal, setTourFinishedModal] = useState(false);
-  const [blockedReason, setBlockedReason] = useState<string | null>(null);
+  const [blockedCode, setBlockedCode] = useState<'NOT_CLOCKED_IN' | 'SHIFT_ENDED' | 'OTHER' | null>(null);
+  const [blockedFallbackMsg, setBlockedFallbackMsg] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'warning' | 'error'; text: string } | null>(null);
 
   // 1. Load Session & Start Patrol Run
@@ -99,22 +99,28 @@ export default function GuardPatrolScreen() {
 
       const data = await res.json();
       if (data.success) {
-        setBlockedReason(null);
+        setBlockedCode(null);
+        setBlockedFallbackMsg(null);
         setRunId(data.runId);
         const sorted = (data.checkpoints || []).sort((a: any, b: any) => a.sequence - b.sequence);
         setCheckpoints(sorted);
-        setTourStartTime(new Date());
 
-        // Initialize task checks for first checkpoint
         if (sorted.length > 0 && sorted[0].requiredTasks) {
           const initMap: Record<string, boolean> = {};
-          sorted[0].requiredTasks.forEach((t: string) => {
-            initMap[t] = false;
+          sorted[0].requiredTasks.forEach((task: string) => {
+            initMap[task] = false;
           });
           setActiveTasks(initMap);
         }
       } else if (data.blocked) {
-        setBlockedReason(data.message || 'You are not allowed to start a patrol tour right now.');
+        setBlockedCode(
+          data.reason === 'NOT_CLOCKED_IN'
+            ? 'NOT_CLOCKED_IN'
+            : data.reason === 'SHIFT_ENDED'
+            ? 'SHIFT_ENDED'
+            : 'OTHER'
+        );
+        setBlockedFallbackMsg(data.message || null);
       } else {
         setFeedback({ type: 'error', text: data.message || 'Unable to start patrol tour.' });
       }
@@ -139,13 +145,10 @@ export default function GuardPatrolScreen() {
       (pos) => {
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
-        const acc = Math.round(pos.coords.accuracy || 6);
 
         setCurrentLat(lat);
         setCurrentLng(lng);
-        setAccuracy(acc);
 
-        // Calculate distance to active checkpoint
         if (checkpoints.length > 0 && currentIndex < checkpoints.length) {
           const activeCp = checkpoints[currentIndex];
           const dist = Math.round(calculateDistance(lat, lng, activeCp.latitude, activeCp.longitude));
@@ -205,20 +208,18 @@ export default function GuardPatrolScreen() {
       const data = await res.json();
       if (data.success) {
         setCompletedIds((prev) => new Set([...Array.from(prev), activeCheckpoint.id]));
-        setFeedback({ type: 'success', text: `Waypoint #${activeCheckpoint.sequence} verified!` });
+        setFeedback({ type: 'success', text: t('waypointVerifiedToast', { seq: activeCheckpoint.sequence }) });
 
-        // Advance to next checkpoint
         if (currentIndex + 1 < checkpoints.length) {
           const nextIndex = currentIndex + 1;
           setCurrentIndex(nextIndex);
           const nextCp = checkpoints[nextIndex];
           const nextTaskMap: Record<string, boolean> = {};
-          (nextCp.requiredTasks || []).forEach((t) => {
-            nextTaskMap[t] = false;
+          (nextCp.requiredTasks || []).forEach((task) => {
+            nextTaskMap[task] = false;
           });
           setActiveTasks(nextTaskMap);
         } else {
-          // All checkpoints completed!
           setTourFinishedModal(true);
         }
       } else {
@@ -251,7 +252,7 @@ export default function GuardPatrolScreen() {
 
       setIsIncidentModalOpen(false);
       setIncidentNotes('');
-      setFeedback({ type: 'warning', text: 'Incident logged and supervisor notified.' });
+      setFeedback({ type: 'warning', text: t('incidentLoggedToast') });
     } catch (e) {
       console.error(e);
     } finally {
@@ -268,12 +269,11 @@ export default function GuardPatrolScreen() {
         body: JSON.stringify({ runId, notes: 'Tour completed successfully by officer.' }),
       });
       router.push('/guard/checkin');
-    } catch (e) {
+    } catch {
       router.push('/guard/checkin');
     }
   };
 
-  // Format Elapsed Time
   const formatTimer = (totalSec: number) => {
     const mins = Math.floor(totalSec / 60);
     const secs = totalSec % 60;
@@ -283,26 +283,35 @@ export default function GuardPatrolScreen() {
   const progressPct =
     checkpoints.length > 0 ? Math.round((completedIds.size / checkpoints.length) * 100) : 0;
 
-  if (blockedReason) {
+  if (blockedCode) {
+    const shiftStr = `${guard?.shiftStart || '08:00'} - ${guard?.shiftEnd || '20:00'}`;
+    const blockedText =
+      blockedCode === 'NOT_CLOCKED_IN'
+        ? t('msgPatrolNotClockedIn')
+        : blockedCode === 'SHIFT_ENDED'
+        ? t('msgPatrolShiftEnded', { shift: shiftStr })
+        : blockedFallbackMsg || t('msgPatrolNotClockedIn');
+
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center max-w-md mx-auto w-full p-5 text-slate-900 shadow-xl">
+      <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center max-w-md mx-auto w-full p-5 text-slate-900 shadow-xl gap-4">
+        <GuardLanguageSwitcher compact />
         <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm w-full text-center space-y-4">
           <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto">
             <Lock className="w-7 h-7" />
           </div>
           <div className="space-y-1.5">
             <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-amber-100 text-amber-800">
-              Patrol Tour Blocked
+              {t('patrolBlockedBadge')}
             </span>
-            <h2 className="text-base font-extrabold text-slate-900">Cannot Start Patrol Tour</h2>
-            <p className="text-xs text-slate-600 leading-relaxed">{blockedReason}</p>
+            <h2 className="text-base font-extrabold text-slate-900">{t('patrolBlockedHeading')}</h2>
+            <p className="text-xs text-slate-600 leading-relaxed">{blockedText}</p>
           </div>
           <button
             onClick={() => router.push('/guard/checkin')}
             className="w-full py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-sm transition flex items-center justify-center gap-2"
           >
             <ArrowLeft className="w-4 h-4" />
-            Return to Check-In
+            {t('btnReturnCheckIn')}
           </button>
         </div>
       </div>
@@ -312,20 +321,25 @@ export default function GuardPatrolScreen() {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between max-w-md mx-auto w-full text-slate-900 shadow-xl">
       {/* Top Bar */}
-      <header className="px-4 py-3.5 bg-white border-b border-slate-200 flex items-center justify-between sticky top-0 z-20 shadow-xs">
-        <button
-          onClick={() => router.push('/guard/checkin')}
-          className="flex items-center gap-1.5 text-xs text-sky-700 font-bold hover:text-sky-800"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Exit Tour</span>
-        </button>
+      <header className="px-4 py-3 bg-white border-b border-slate-200 sticky top-0 z-20 shadow-xs space-y-2">
+        <div className="flex items-center justify-between">
+          <button
+            onClick={() => router.push('/guard/checkin')}
+            className="flex items-center gap-1.5 text-xs text-sky-700 font-bold hover:text-sky-800"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>{t('exitTour')}</span>
+          </button>
 
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-mono text-xs font-bold border border-slate-200">
-            <Clock className="w-3.5 h-3.5 text-sky-600" />
-            <span>{formatTimer(elapsedSeconds)}</span>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-mono text-xs font-bold border border-slate-200">
+              <Clock className="w-3.5 h-3.5 text-sky-600" />
+              <span>{formatTimer(elapsedSeconds)}</span>
+            </div>
           </div>
+        </div>
+        <div className="flex justify-end">
+          <GuardLanguageSwitcher compact />
         </div>
       </header>
 
@@ -333,22 +347,22 @@ export default function GuardPatrolScreen() {
       <main className="p-4 flex-1 space-y-4">
         {/* Tour Header Banner */}
         <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3">
-          <div className="flex items-start justify-between">
+          <div className="flex items-start justify-between gap-2">
             <div>
               <span className="text-[10px] font-bold text-sky-700 uppercase tracking-wider block">
-                ACTIVE PATROL TOUR
+                {t('activePatrolTour')}
               </span>
               <h2 className="text-base font-extrabold text-slate-900">{guard?.postName}</h2>
             </div>
-            <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200">
-              {completedIds.size} / {checkpoints.length} Verified
+            <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 shrink-0">
+              {t('verifiedCount', { done: completedIds.size, total: checkpoints.length })}
             </span>
           </div>
 
           {/* Progress Bar */}
           <div className="space-y-1">
             <div className="flex justify-between text-[11px] font-semibold text-slate-500">
-              <span>Tour Progress</span>
+              <span>{t('tourProgress')}</span>
               <span className="text-sky-700 font-bold">{progressPct}%</span>
             </div>
             <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden border border-slate-200/50">
@@ -366,6 +380,8 @@ export default function GuardPatrolScreen() {
             className={`p-3 rounded-2xl text-xs font-semibold flex items-center gap-2 ${
               feedback.type === 'success'
                 ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                : feedback.type === 'warning'
+                ? 'bg-amber-50 text-amber-800 border border-amber-200'
                 : 'bg-rose-50 text-rose-800 border border-rose-200'
             }`}
           >
@@ -383,12 +399,12 @@ export default function GuardPatrolScreen() {
           <div className="bg-white rounded-3xl p-5 border-2 border-sky-500 shadow-sm space-y-4">
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-sky-600 text-white font-black text-xs flex items-center justify-center shadow-xs">
+                <div className="w-8 h-8 rounded-xl bg-sky-600 text-white font-black text-xs flex items-center justify-center shadow-xs shrink-0">
                   #{activeCheckpoint.sequence}
                 </div>
                 <div>
                   <span className="text-[10px] font-bold text-sky-700 uppercase tracking-wider block">
-                    CURRENT TARGET WAYPOINT
+                    {t('currentTargetWaypoint')}
                   </span>
                   <h3 className="text-sm font-bold text-slate-900 leading-tight">
                     {activeCheckpoint.name}
@@ -398,28 +414,30 @@ export default function GuardPatrolScreen() {
             </div>
 
             {/* Live Distance Meter */}
-            <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between">
+            <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <MapPin className={`w-4 h-4 ${isWithinCp ? 'text-emerald-600' : 'text-amber-600'}`} />
+                <MapPin className={`w-4 h-4 shrink-0 ${isWithinCp ? 'text-emerald-600' : 'text-amber-600'}`} />
                 <div>
                   <div className="flex items-baseline gap-1.5">
                     <span className={`text-xl font-black ${isWithinCp ? 'text-emerald-700' : 'text-amber-700'}`}>
                       {distanceToActive}m
                     </span>
-                    <span className="text-[11px] text-slate-500">distance away</span>
+                    <span className="text-[11px] text-slate-500">{t('distanceAway')}</span>
                   </div>
-                  <span className="text-[10px] text-slate-400">Waypoint Geofence: {activeCheckpoint.radius}m</span>
+                  <span className="text-[10px] text-slate-400">
+                    {t('waypointGeofence', { radius: activeCheckpoint.radius })}
+                  </span>
                 </div>
               </div>
 
               <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
                   isWithinCp
                     ? 'bg-emerald-100 text-emerald-800'
                     : 'bg-amber-100 text-amber-800'
                 }`}
               >
-                {isWithinCp ? 'Within Range' : 'Approach Point'}
+                {isWithinCp ? t('withinRange') : t('approachPoint')}
               </span>
             </div>
 
@@ -427,7 +445,7 @@ export default function GuardPatrolScreen() {
             {activeCheckpoint.requiredTasks && activeCheckpoint.requiredTasks.length > 0 && (
               <div className="space-y-2 pt-1">
                 <label className="block text-xs font-bold text-slate-800">
-                  Required Inspection Checks:
+                  {t('requiredChecks')}
                 </label>
                 <div className="space-y-1.5">
                   {activeCheckpoint.requiredTasks.map((task) => {
@@ -462,7 +480,7 @@ export default function GuardPatrolScreen() {
               className="w-full py-3.5 rounded-2xl bg-sky-600 hover:bg-sky-700 active:scale-95 text-white font-extrabold text-sm shadow-md transition flex items-center justify-center gap-2"
             >
               <Camera className="w-4 h-4" />
-              VERIFY CHECKPOINT WITH PHOTO
+              {t('btnVerifyCheckpoint')}
             </button>
           </div>
         )}
@@ -470,7 +488,7 @@ export default function GuardPatrolScreen() {
         {/* ALL WAYPOINTS TIMELINE STEPPER */}
         <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3">
           <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-            Patrol Route Checkpoints ({checkpoints.length})
+            {t('patrolRouteCheckpoints', { count: checkpoints.length })}
           </h3>
 
           <div className="space-y-2.5">
@@ -504,13 +522,13 @@ export default function GuardPatrolScreen() {
                     <div>
                       <h4 className="text-xs font-bold text-slate-900 leading-tight">{cp.name}</h4>
                       <p className="text-[10px] text-slate-500">
-                        {cp.requiredTasks?.length || 0} inspection task(s)
+                        {t('inspectionTasksCount', { count: cp.requiredTasks?.length || 0 })}
                       </p>
                     </div>
                   </div>
 
                   <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
                       isDone
                         ? 'bg-emerald-100 text-emerald-800'
                         : isCurrent
@@ -518,7 +536,7 @@ export default function GuardPatrolScreen() {
                         : 'bg-slate-200 text-slate-600'
                     }`}
                   >
-                    {isDone ? 'Verified' : isCurrent ? 'Active' : 'Pending'}
+                    {isDone ? t('statusVerified') : isCurrent ? t('statusActive') : t('statusPending')}
                   </span>
                 </div>
               );
@@ -533,13 +551,13 @@ export default function GuardPatrolScreen() {
             className="flex-1 py-3 px-3 rounded-2xl bg-white hover:bg-slate-50 border border-amber-300 text-amber-800 font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition active:scale-95"
           >
             <AlertOctagon className="w-4 h-4 text-amber-600" />
-            Report Anomaly
+            {t('btnReportAnomaly')}
           </button>
           <button
             onClick={() => setTourFinishedModal(true)}
             className="flex-1 py-3 px-3 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition active:scale-95"
           >
-            Finish Tour
+            {t('btnFinishTour')}
           </button>
         </div>
       </main>
@@ -547,7 +565,7 @@ export default function GuardPatrolScreen() {
       {/* Camera Capture Modal */}
       {isCameraOpen && activeCheckpoint && guard && (
         <CameraCapture
-          title={`Verify Waypoint #${activeCheckpoint.sequence}`}
+          title={t('verifyWaypointTitle', { seq: activeCheckpoint.sequence })}
           initialFacingMode="environment"
           watermarkData={{
             guardName: guard.name,
@@ -572,22 +590,20 @@ export default function GuardPatrolScreen() {
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <AlertOctagon className="w-5 h-5 text-amber-600" />
-                <h3 className="text-sm font-bold text-slate-900">Report Anomaly or Issue</h3>
+                <h3 className="text-sm font-bold text-slate-900">{t('modalAnomalyTitle')}</h3>
               </div>
               <button onClick={() => setIsIncidentModalOpen(false)} className="text-slate-400">
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <p className="text-xs text-slate-500">
-              Describe any security breach, damaged equipment, broken locks, or hazards encountered.
-            </p>
+            <p className="text-xs text-slate-500">{t('modalAnomalyDesc')}</p>
 
             <textarea
               rows={3}
               value={incidentNotes}
               onChange={(e) => setIncidentNotes(e.target.value)}
-              placeholder="e.g. Fire exit door lock broken, water pipe leak in utility hallway..."
+              placeholder={t('modalAnomalyPlaceholder')}
               className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-900 focus:bg-white focus:border-amber-500 outline-none resize-none"
             />
 
@@ -596,7 +612,7 @@ export default function GuardPatrolScreen() {
               disabled={!incidentNotes.trim() || isSubmitting}
               className="w-full py-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-sm transition disabled:opacity-50"
             >
-              {isSubmitting ? 'Submitting...' : 'Dispatch Incident Alert'}
+              {isSubmitting ? t('btnSubmitting') : t('btnDispatchAlert')}
             </button>
           </div>
         </div>
@@ -611,23 +627,27 @@ export default function GuardPatrolScreen() {
             </div>
 
             <div>
-              <h3 className="text-base font-extrabold text-slate-900">Patrol Tour Concluded</h3>
+              <h3 className="text-base font-extrabold text-slate-900">{t('modalTourCompleteTitle')}</h3>
               <p className="text-xs text-slate-500 mt-1">
-                Completed {completedIds.size} of {checkpoints.length} waypoints in {formatTimer(elapsedSeconds)}.
+                {t('modalTourCompleteDesc', {
+                  done: completedIds.size,
+                  total: checkpoints.length,
+                  duration: formatTimer(elapsedSeconds),
+                })}
               </p>
             </div>
 
             <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200 text-xs text-slate-600 text-left space-y-1">
-              <p><b>Officer:</b> {guard?.name}</p>
-              <p><b>Guard Post:</b> {guard?.postName}</p>
-              <p><b>Status:</b> All audited timestamps uploaded to server</p>
+              <p><b>{t('labelOfficer')}:</b> {guard?.name}</p>
+              <p><b>{t('labelGuardPost')}:</b> {guard?.postName}</p>
+              <p><b>{t('labelStatus')}:</b> {t('allTimestampsUploaded')}</p>
             </div>
 
             <button
               onClick={handleConcludeTour}
               className="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md transition"
             >
-              Conclude Tour & Return to Check-In
+              {t('btnConcludeTour')}
             </button>
           </div>
         </div>

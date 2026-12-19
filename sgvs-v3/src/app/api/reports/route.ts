@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getAttendanceLogs, getPatrolRuns } from '@/lib/data-service';
+import { getAttendanceLogs, getPatrolRuns, processAutoClockOuts } from '@/lib/data-service';
 import { generateAttendanceExcel, AttendanceExportItem, PatrolTourExportItem } from '@/lib/excel';
 
 export async function GET(req: Request) {
@@ -7,6 +7,8 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const startDate = searchParams.get('startDate');
     const endDate = searchParams.get('endDate');
+
+    await processAutoClockOuts();
 
     const [logs, patrolRuns] = await Promise.all([
       getAttendanceLogs({ limit: 500 }),

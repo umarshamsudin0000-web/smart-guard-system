@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
-import { getGuards, saveGuard } from '@/lib/data-service';
+import { getGuards, saveGuard, processAutoClockOuts } from '@/lib/data-service';
 
 export async function GET() {
   try {
+    await processAutoClockOuts();
     const guards = await getGuards();
     return NextResponse.json({ success: true, guards });
   } catch (error: any) {

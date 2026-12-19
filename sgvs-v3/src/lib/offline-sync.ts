@@ -64,6 +64,9 @@ export async function syncOfflineQueue(onProgress?: (synced: number, total: numb
       if (data.success) {
         synced++;
         if (onProgress) onProgress(synced, queue.length);
+      } else if (data.blocked) {
+        // Permanently blocked by attendance rules (out of bounds / outside shift / not clocked in)
+        errors.push({ item, error: data.message });
       } else {
         remainingQueue.push(item);
         errors.push({ item, error: data.message });

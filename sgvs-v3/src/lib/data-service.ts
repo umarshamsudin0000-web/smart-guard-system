@@ -1,4 +1,5 @@
 import { isSupabaseConfigured, supabase } from './supabase';
+import { evaluateClockOutSchedule } from './shift-rules';
 
 let sqliteDb: any = null;
 
@@ -119,11 +120,26 @@ export async function deleteGuardPost(id: string) {
 
 export async function getGuards() {
   if (isSupabaseConfigured() && supabase) {
-    const { data, error } = await supabase
-      .from('guards')
-      .select('*, guard_posts(name)')
-      .order('id', { ascending: true });
+    const [{ data, error }, { data: recentLogs }] = await Promise.all([
+      supabase
+        .from('guards')
+        .select('*, guard_posts(name, latitude, longitude, radius)')
+        .order('id', { ascending: true }),
+      supabase
+        .from('attendance_logs')
+        .select('guard_id, type, timestamp')
+        .in('type', ['CLOCK_IN', 'CLOCK_OUT'])
+        .order('timestamp', { ascending: false })
+        .limit(500),
+    ]);
     if (error) throw error;
+
+    const lastActionMap: Record<string, string> = {};
+    (recentLogs || []).forEach((l: any) => {
+      if (!lastActionMap[l.guard_id]) {
+        lastActionMap[l.guard_id] = l.type;
+      }
+    });
 
     return (data || []).map((g: any) => ({
       id: g.id,
@@ -132,16 +148,20 @@ export async function getGuards() {
       pin: g.pin,
       activePostId: g.active_post_id,
       postName: g.guard_posts?.name || 'Unassigned',
+      postLat: g.guard_posts?.latitude,
+      postLng: g.guard_posts?.longitude,
+      postRadius: g.guard_posts?.radius || 35.0,
       shiftStart: g.shift_start,
       shiftEnd: g.shift_end,
       status: g.status,
+      lastAction: lastActionMap[g.id] || null,
     }));
   }
 
   const db = getSqlite();
   return db.prepare(`
-    SELECT g.*, p.name as postName,
-      (SELECT type FROM attendance_logs a WHERE a.guardId = g.id ORDER BY a.timestamp DESC LIMIT 1) as lastAction
+    SELECT g.*, p.name as postName, p.latitude as postLat, p.longitude as postLng, p.radius as postRadius,
+      (SELECT type FROM attendance_logs a WHERE a.guardId = g.id AND a.type IN ('CLOCK_IN', 'CLOCK_OUT') ORDER BY a.timestamp DESC LIMIT 1) as lastAction
     FROM guards g
     LEFT JOIN guard_posts p ON g.activePostId = p.id
     ORDER BY g.id ASC
@@ -257,7 +277,14 @@ export async function getAttendanceLogs(filters?: { status?: string; guardId?: s
       .select('*, guards(name), guard_posts(name, radius)')
       .order('timestamp', { ascending: false });
 
-    if (filters?.status) query = query.eq('status', filters.status);
+    if (filters?.status) {
+      const statuses = filters.status.split(',').map((s) => s.trim()).filter(Boolean);
+      if (statuses.length > 1) {
+        query = query.in('status', statuses);
+      } else if (statuses.length === 1) {
+        query = query.eq('status', statuses[0]);
+      }
+    }
     if (filters?.guardId) query = query.eq('guard_id', filters.guardId);
     if (filters?.postId) query = query.eq('post_id', filters.postId);
     if (filters?.limit) query = query.limit(filters.limit);
@@ -300,8 +327,14 @@ export async function getAttendanceLogs(filters?: { status?: string; guardId?: s
   `;
   const params: any[] = [];
   if (filters?.status) {
-    query += ` AND a.status = ?`;
-    params.push(filters.status);
+    const statuses = filters.status.split(',').map((s) => s.trim()).filter(Boolean);
+    if (statuses.length > 1) {
+      query += ` AND a.status IN (${statuses.map(() => '?').join(', ')})`;
+      params.push(...statuses);
+    } else if (statuses.length === 1) {
+      query += ` AND a.status = ?`;
+      params.push(statuses[0]);
+    }
   }
   if (filters?.guardId) {
     query += ` AND a.guardId = ?`;
@@ -368,6 +401,189 @@ export async function insertAttendanceLog(log: any) {
     log.reviewNotes
   );
   return true;
+}
+
+export async function getLatestValidAttendanceForGuard(guardId: string) {
+  if (isSupabaseConfigured() && supabase) {
+    const { data, error } = await supabase
+      .from('attendance_logs')
+      .select('*')
+      .eq('guard_id', guardId)
+      .in('type', ['CLOCK_IN', 'CLOCK_OUT'])
+      .order('timestamp', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!data) return null;
+
+    return {
+      id: data.id,
+      guardId: data.guard_id,
+      postId: data.post_id,
+      type: data.type,
+      timestamp: data.timestamp,
+      latitude: data.latitude,
+      longitude: data.longitude,
+      accuracy: data.accuracy,
+      distanceFromCenter: data.distance_from_center,
+      isWithinGeofence: data.is_within_geofence ? 1 : 0,
+      status: data.status,
+      reviewStatus: data.review_status,
+      reviewNotes: data.review_notes,
+    };
+  }
+
+  const db = getSqlite();
+  const row = db.prepare(`
+    SELECT * FROM attendance_logs
+    WHERE guardId = ? AND type IN ('CLOCK_IN', 'CLOCK_OUT')
+    ORDER BY timestamp DESC
+    LIMIT 1
+  `).get(guardId) as any;
+
+  return row || null;
+}
+
+/**
+ * Checks open CLOCK_IN records and automatically logs an AUTO_OUT CLOCK_OUT
+ * if 4+ hours have passed since the guard's scheduled shift end.
+ */
+export async function processAutoClockOuts(guardId?: string): Promise<number> {
+  const now = new Date();
+  let autoClockedOutCount = 0;
+
+  try {
+    if (isSupabaseConfigured() && supabase) {
+      let guardsQuery = supabase.from('guards').select('id, shift_start, shift_end');
+      if (guardId) guardsQuery = guardsQuery.ilike('id', guardId);
+      const { data: guardsList } = await guardsQuery;
+      if (!guardsList || guardsList.length === 0) return 0;
+
+      const guardMap = new Map<string, { id: string; shiftStart: string; shiftEnd: string }>();
+      guardsList.forEach((g: any) => {
+        guardMap.set(g.id, {
+          id: g.id,
+          shiftStart: g.shift_start || '08:00',
+          shiftEnd: g.shift_end || '20:00',
+        });
+      });
+
+      let logsQuery = supabase
+        .from('attendance_logs')
+        .select('*')
+        .in('type', ['CLOCK_IN', 'CLOCK_OUT'])
+        .order('timestamp', { ascending: false })
+        .limit(guardId ? 10 : 500);
+      if (guardId) {
+        const matched = guardsList[0]?.id || guardId;
+        logsQuery = logsQuery.eq('guard_id', matched);
+      }
+
+      const { data: recentLogs } = await logsQuery;
+      const latestByGuard = new Map<string, any>();
+      (recentLogs || []).forEach((log: any) => {
+        if (!latestByGuard.has(log.guard_id)) {
+          latestByGuard.set(log.guard_id, log);
+        }
+      });
+
+      for (const [gId, latest] of latestByGuard.entries()) {
+        if (latest.type !== 'CLOCK_IN') continue;
+        const gInfo = guardMap.get(gId);
+        if (!gInfo) continue;
+
+        const evaluation = evaluateClockOutSchedule(
+          now,
+          new Date(latest.timestamp),
+          gInfo.shiftStart,
+          gInfo.shiftEnd
+        );
+
+        if (evaluation.shouldAutoClockOut) {
+          const autoId = `AUTO-OUT-${latest.id}`;
+          const { error } = await supabase.from('attendance_logs').upsert(
+            {
+              id: autoId,
+              guard_id: gId,
+              post_id: latest.post_id,
+              type: 'CLOCK_OUT',
+              timestamp: evaluation.autoClockOutAt.toISOString(),
+              latitude: latest.latitude,
+              longitude: latest.longitude,
+              accuracy: latest.accuracy || 0,
+              distance_from_center: latest.distance_from_center || 0,
+              is_within_geofence: Boolean(latest.is_within_geofence),
+              status: 'AUTO_OUT',
+              selfie_base64: null,
+              is_mock_location: false,
+              is_offline_sync: false,
+              review_status: 'APPROVED',
+              review_notes: evaluation.notes,
+            },
+            { onConflict: 'id', ignoreDuplicates: true }
+          );
+          if (!error) autoClockedOutCount++;
+        }
+      }
+
+      return autoClockedOutCount;
+    }
+
+    // SQLite fallback
+    const db = getSqlite();
+    const guardsList = (
+      guardId
+        ? db.prepare('SELECT id, shiftStart, shiftEnd FROM guards WHERE UPPER(id) = UPPER(?)').all(guardId)
+        : db.prepare('SELECT id, shiftStart, shiftEnd FROM guards').all()
+    ) as any[];
+
+    for (const g of guardsList) {
+      const latest = db.prepare(`
+        SELECT * FROM attendance_logs
+        WHERE guardId = ? AND type IN ('CLOCK_IN', 'CLOCK_OUT')
+        ORDER BY timestamp DESC
+        LIMIT 1
+      `).get(g.id) as any;
+
+      if (!latest || latest.type !== 'CLOCK_IN') continue;
+
+      const evaluation = evaluateClockOutSchedule(
+        now,
+        new Date(latest.timestamp),
+        g.shiftStart || '08:00',
+        g.shiftEnd || '20:00'
+      );
+
+      if (evaluation.shouldAutoClockOut) {
+        const autoId = `AUTO-OUT-${latest.id}`;
+        const result = db.prepare(`
+          INSERT OR IGNORE INTO attendance_logs (
+            id, guardId, postId, type, timestamp,
+            latitude, longitude, accuracy, distanceFromCenter,
+            isWithinGeofence, status, selfieBase64,
+            isMockLocation, isOfflineSync, reviewStatus, reviewNotes
+          ) VALUES (?, ?, ?, 'CLOCK_OUT', ?, ?, ?, ?, ?, ?, 'AUTO_OUT', NULL, 0, 0, 'APPROVED', ?)
+        `).run(
+          autoId,
+          g.id,
+          latest.postId,
+          evaluation.autoClockOutAt.toISOString(),
+          latest.latitude,
+          latest.longitude,
+          latest.accuracy || 0,
+          latest.distanceFromCenter || 0,
+          latest.isWithinGeofence ? 1 : 0,
+          evaluation.notes
+        );
+        if (result.changes > 0) autoClockedOutCount++;
+      }
+    }
+  } catch (err) {
+    console.error('Error processing auto clock-outs:', err);
+  }
+
+  return autoClockedOutCount;
 }
 
 export async function updateAttendanceReview(logId: string, action: string, notes: string, reviewedBy: string) {
@@ -573,7 +789,14 @@ export async function getPatrolRuns(filters?: {
 
     if (filters?.guardId) query = query.eq('guard_id', filters.guardId);
     if (filters?.postId) query = query.eq('post_id', filters.postId);
-    if (filters?.status) query = query.eq('status', filters.status);
+    if (filters?.status) {
+      const statuses = filters.status.split(',').map((s) => s.trim()).filter(Boolean);
+      if (statuses.length > 1) {
+        query = query.in('status', statuses);
+      } else if (statuses.length === 1) {
+        query = query.eq('status', statuses[0]);
+      }
+    }
     if (filters?.limit) query = query.limit(filters.limit);
 
     const { data, error } = await query;

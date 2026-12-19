@@ -47,9 +47,9 @@ export default function AdminDashboard() {
 
       if (dataPosts.success) {
         const activePostIds = new Set(
-          (dataLogs.logs || [])
-            .filter((l: any) => l.type === 'CLOCK_IN')
-            .map((l: any) => l.postId)
+          (dataGuards.guards || [])
+            .filter((g: any) => g.lastAction === 'CLOCK_IN' && g.activePostId)
+            .map((g: any) => g.activePostId)
         );
 
         setPosts(
@@ -78,8 +78,17 @@ export default function AdminDashboard() {
   }, []);
 
   const activeGuardsCount = guards.filter((g) => g.lastAction === 'CLOCK_IN').length;
+  const pendingFlaggedAlerts = logs.filter(
+    (l) =>
+      (l.status === 'FLAGGED_OUT_OF_BOUNDS' || l.status === 'EARLY_OUT') &&
+      l.reviewStatus === 'PENDING'
+  );
   const flaggedCount = logs.filter(
-    (l) => l.status === 'FLAGGED_OUT_OF_BOUNDS' || l.isWithinGeofence === 0
+    (l) =>
+      l.status === 'FLAGGED_OUT_OF_BOUNDS' ||
+      l.status === 'EARLY_OUT' ||
+      l.type === 'CLOCK_IN_ATTEMPT' ||
+      l.type === 'CLOCK_OUT_ATTEMPT'
   ).length;
   const completedPatrolsCount = patrolRuns.filter((r) => r.status === 'COMPLETED').length;
   const inProgressPatrolsCount = patrolRuns.filter((r) => r.status === 'IN_PROGRESS').length;
@@ -106,6 +115,43 @@ export default function AdminDashboard() {
           Refresh Feed
         </button>
       </div>
+
+      {/* Live Flagged Incident Alert Banner (Out-of-Bounds / Early Clock-Out) */}
+      {pendingFlaggedAlerts.length > 0 && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-xs font-extrabold text-rose-900 uppercase tracking-wider">
+                {pendingFlaggedAlerts[0].status === 'EARLY_OUT'
+                  ? `Early Clock-Out Alert (${pendingFlaggedAlerts.length} Pending)`
+                  : `Out-of-Bounds Clock-In Alert (${pendingFlaggedAlerts.length} Pending)`}
+              </h3>
+              <p className="text-xs text-rose-800 mt-0.5">
+                {pendingFlaggedAlerts[0].status === 'EARLY_OUT' ? (
+                  <>
+                    <b>{pendingFlaggedAlerts[0].guardName}</b> tried to clock out early at{' '}
+                    <b>{pendingFlaggedAlerts[0].postName}</b> (flagged as <b>EARLY_OUT</b>).
+                  </>
+                ) : (
+                  <>
+                    <b>{pendingFlaggedAlerts[0].guardName}</b> tried to clock in outside{' '}
+                    <b>{pendingFlaggedAlerts[0].postName}</b> ({Math.round(pendingFlaggedAlerts[0].distanceFromCenter)}m from center).
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/admin/flagged"
+            className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs text-center shrink-0 transition"
+          >
+            Inspect Alert →
+          </Link>
+        </div>
+      )}
 
       {/* KPI Cards Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -353,7 +399,8 @@ export default function AdminDashboard() {
                 </tr>
               ) : (
                 logs.slice(0, 10).map((log) => {
-                  const isFlagged = log.status === 'FLAGGED_OUT_OF_BOUNDS' || log.isWithinGeofence === 0;
+                  const isOutOfBounds = log.status === 'FLAGGED_OUT_OF_BOUNDS' || log.type === 'CLOCK_IN_ATTEMPT';
+                  const isEarlyOut = log.status === 'EARLY_OUT' || log.type === 'CLOCK_OUT_ATTEMPT';
                   const dateObj = new Date(log.timestamp);
                   const timeFormatted = dateObj.toLocaleTimeString('en-GB', {
                     hour: '2-digit',
@@ -371,10 +418,18 @@ export default function AdminDashboard() {
                           className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
                             log.type === 'CLOCK_IN'
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : log.type === 'CLOCK_IN_ATTEMPT' || log.type === 'CLOCK_OUT_ATTEMPT'
+                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
                               : 'bg-sky-50 text-sky-700 border border-sky-200'
                           }`}
                         >
-                          {log.type === 'CLOCK_IN' ? 'Clock In' : 'Clock Out'}
+                          {log.type === 'CLOCK_IN'
+                            ? 'Clock In'
+                            : log.type === 'CLOCK_IN_ATTEMPT'
+                            ? 'Blocked Clock-In'
+                            : log.type === 'CLOCK_OUT_ATTEMPT'
+                            ? 'Blocked Early Out'
+                            : 'Clock Out'}
                         </span>
                       </td>
                       <td className="py-3 px-3">
@@ -390,13 +445,25 @@ export default function AdminDashboard() {
                         <span className="text-[10px] text-slate-400">/ {log.postRadius || 35}m</span>
                       </td>
                       <td className="py-3 px-3">
-                        {isFlagged ? (
+                        {isEarlyOut ? (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                            Flagged Out-of-Bounds
+                            EARLY_OUT (Flagged)
+                          </span>
+                        ) : isOutOfBounds ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                            Out-of-Bounds Blocked
+                          </span>
+                        ) : log.status === 'LATE_IN' || log.status === 'LATE_OUT' || log.status === 'LATE' ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                            {log.status}
+                          </span>
+                        ) : log.status === 'AUTO_OUT' ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                            AUTO_OUT
                           </span>
                         ) : (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            Verified Within Fence
+                            ON_TIME
                           </span>
                         )}
                       </td>

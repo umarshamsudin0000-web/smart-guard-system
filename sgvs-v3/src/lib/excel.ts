@@ -39,11 +39,22 @@ export function generateAttendanceExcel(
     const dateStr = dateObj.toLocaleDateString('en-GB');
     const timeStr = dateObj.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
-    let statusLabel = 'On Time';
-    if (item.status === 'LATE') statusLabel = 'Late Arrival';
-    if (item.status === 'FLAGGED_OUT_OF_BOUNDS') statusLabel = 'Flagged (Out of Bounds)';
+    let statusLabel = item.status || 'ON_TIME';
+    if (item.status === 'ON_TIME') statusLabel = 'ON_TIME';
+    if (item.status === 'LATE_IN' || item.status === 'LATE') statusLabel = 'LATE_IN';
+    if (item.status === 'EARLY_OUT') statusLabel = 'EARLY_OUT';
+    if (item.status === 'LATE_OUT') statusLabel = 'LATE_OUT';
+    if (item.status === 'AUTO_OUT') statusLabel = 'AUTO_OUT';
+    if (item.status === 'FLAGGED_OUT_OF_BOUNDS') statusLabel = 'FLAGGED_OUT_OF_BOUNDS';
 
-    let typeLabel = item.type === 'CLOCK_IN' ? 'SHIFT CLOCK-IN' : 'SHIFT CLOCK-OUT';
+    let typeLabel =
+      item.type === 'CLOCK_IN'
+        ? 'SHIFT CLOCK-IN'
+        : item.type === 'CLOCK_IN_ATTEMPT'
+        ? 'BLOCKED CLOCK-IN ATTEMPT'
+        : item.type === 'CLOCK_OUT_ATTEMPT'
+        ? 'BLOCKED EARLY CLOCK-OUT ATTEMPT'
+        : 'SHIFT CLOCK-OUT';
     let geofenceLabel = item.isWithinGeofence === 1 ? 'Within Post Perimeter' : 'Outside Perimeter';
     let modeLabel = item.isOfflineSync === 1 ? 'Offline Synced' : 'Live Real-time';
 

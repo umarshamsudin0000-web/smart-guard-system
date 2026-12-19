@@ -1,7 +1,15 @@
 import { NextResponse } from 'next/server';
-import { getAttendanceLogs, insertAttendanceLog, getGuardPosts, getGuards, getSettingsMap } from '@/lib/data-service';
-import { verifyGeofence } from '@/lib/geofence';
+import {
+  getAttendanceLogs,
+  insertAttendanceLog,
+  getGuardPosts,
+  getGuards,
+  getLatestValidAttendanceForGuard,
+  processAutoClockOuts,
+} from '@/lib/data-service';
+import { calculateDistance } from '@/lib/geofence';
 import { sendTelegramAlert } from '@/lib/telegram';
+import { validateClockInSchedule, evaluateClockOutSchedule } from '@/lib/shift-rules';
 
 export async function GET(req: Request) {
   try {
@@ -10,6 +18,9 @@ export async function GET(req: Request) {
     const guardId = searchParams.get('guardId') || undefined;
     const postId = searchParams.get('postId') || undefined;
     const limit = parseInt(searchParams.get('limit') || '100');
+
+    // Automatically close any open shifts that passed 4 hours after shift end (AUTO_OUT)
+    await processAutoClockOuts(guardId);
 
     const logs = await getAttendanceLogs({ status, guardId, postId, limit });
     return NextResponse.json({ success: true, logs });
@@ -36,16 +47,28 @@ export async function POST(req: Request) {
     } = body;
 
     if (!guardId || !postId || latitude === undefined || longitude === undefined) {
-      return NextResponse.json({
-        success: false,
-        message: 'Guard ID, Post ID, and GPS coordinates are required.'
-      }, { status: 400 });
+      return NextResponse.json(
+        {
+          success: false,
+          message: 'Guard ID, Post ID, and GPS coordinates are required.',
+        },
+        { status: 400 }
+      );
     }
 
-    const [allGuards, allPosts, settings] = await Promise.all([
+    if (type !== 'CLOCK_IN' && type !== 'CLOCK_OUT') {
+      return NextResponse.json(
+        {
+          success: false,
+          message: 'Invalid attendance action type.',
+        },
+        { status: 400 }
+      );
+    }
+
+    const [allGuards, allPosts] = await Promise.all([
       getGuards(),
       getGuardPosts(),
-      getSettingsMap(),
     ]);
 
     const guard = allGuards.find((g: any) => g.id.toUpperCase() === guardId.toUpperCase());
@@ -58,91 +81,247 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, message: 'Guard post not found.' }, { status: 404 });
     }
 
-    // 1. Perform Geofence Validation
+    // 0. Run auto clock-out check for this guard before evaluating new actions
+    await processAutoClockOuts(guard.id);
+
+    const latestValid = await getLatestValidAttendanceForGuard(guard.id);
+    const isCurrentlyClockedIn = latestValid?.type === 'CLOCK_IN';
+
+    // 1. Strict Geofence Distance Validation
     const userLat = parseFloat(latitude);
     const userLng = parseFloat(longitude);
     const userAcc = parseFloat(accuracy);
-    const geofenceResult = verifyGeofence(userLat, userLng, post.latitude, post.longitude, post.radius, userAcc);
+    const distance = calculateDistance(userLat, userLng, post.latitude, post.longitude);
+    const isWithin = distance <= post.radius;
 
-    // 2. Server timestamp
+    // 2. Timestamp (use server time unless offline sync)
     const timestamp = isOfflineSync && clientTimestamp ? clientTimestamp : new Date().toISOString();
+    const logTime = new Date(timestamp);
 
-    // 3. Determine status & flagged condition
-    let status = 'ON_TIME';
-    let reviewStatus = 'APPROVED';
-    let reviewNotes = '';
-
-    if (isMockLocation) {
-      status = 'FLAGGED_OUT_OF_BOUNDS';
-      reviewStatus = 'PENDING';
-      reviewNotes = 'Mock Location / GPS spoofing tool detected on device';
-    } else if (!geofenceResult.isWithin) {
-      status = 'FLAGGED_OUT_OF_BOUNDS';
-      reviewStatus = 'PENDING';
-      reviewNotes = `Outside perimeter: ${geofenceResult.distance}m (Fence limit: ${post.radius}m)`;
-    } else {
-      if (type === 'CLOCK_IN') {
-        const logTime = new Date(timestamp);
-        const [shiftHours, shiftMins] = (guard.shiftStart || '08:00').split(':').map(Number);
-        const shiftTime = new Date(logTime);
-        shiftTime.setHours(shiftHours, shiftMins, 0, 0);
-
-        const graceMins = parseInt(settings.grace_period_mins || '15');
-        const diffMinutes = (logTime.getTime() - shiftTime.getTime()) / (1000 * 60);
-
-        if (diffMinutes > graceMins) {
-          status = 'LATE';
-          reviewNotes = `Arrived ${Math.round(diffMinutes)} minutes past scheduled shift start`;
-        }
+    // =========================================================================
+    // CLOCK IN RULES (1, 2, 3, 4)
+    // =========================================================================
+    if (type === 'CLOCK_IN') {
+      if (isCurrentlyClockedIn) {
+        return NextResponse.json(
+          {
+            success: false,
+            blocked: true,
+            reason: 'ALREADY_CLOCKED_IN',
+            message: 'You are already clocked in for your current shift. Please clock out first.',
+          },
+          { status: 400 }
+        );
       }
+
+      // Rule 1: Block clock-in outside post perimeter & alert Admin
+      if (isMockLocation || !isWithin) {
+        const alertId = `ALERT-${Date.now()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+        const roundedDist = Math.round(distance);
+        const reviewNotes = isMockLocation
+          ? 'Blocked clock-in attempt: Mock GPS / location spoofing detected on device'
+          : `Blocked out-of-bounds clock-in attempt: ${roundedDist}m from post center (allowed limit: ${post.radius}m)`;
+
+        await insertAttendanceLog({
+          id: alertId,
+          guardId: guard.id,
+          postId: post.id,
+          type: 'CLOCK_IN_ATTEMPT',
+          timestamp,
+          latitude: userLat,
+          longitude: userLng,
+          accuracy: userAcc,
+          distanceFromCenter: distance,
+          isWithinGeofence: 0,
+          status: 'FLAGGED_OUT_OF_BOUNDS',
+          selfieBase64: selfieBase64 || null,
+          isMockLocation: isMockLocation ? 1 : 0,
+          isOfflineSync: isOfflineSync ? 1 : 0,
+          reviewStatus: 'PENDING',
+          reviewNotes,
+        });
+
+        const alertMsg = `🚨 *OUT-OF-BOUNDS CLOCK-IN ATTEMPT BLOCKED*\nGuard: ${guard.name} (${guard.id})\nPost: ${post.name}\nDistance: ${roundedDist}m from post center (Fence: ${post.radius}m)\nAction: Clock-in rejected by system`;
+        sendTelegramAlert(alertMsg).catch(() => {});
+
+        return NextResponse.json(
+          {
+            success: false,
+            blocked: true,
+            reason: isMockLocation ? 'MOCK_LOCATION' : 'OUT_OF_BOUNDS',
+            alertSent: true,
+            distance: roundedDist,
+            radius: post.radius,
+            message: isMockLocation
+              ? 'Clock-in blocked! Mock location was detected on your device. Admin has been alerted.'
+              : `Clock-in blocked! You are ${roundedDist}m away from ${post.name} (must be within ${post.radius}m). Please move inside the post area. Admin has been alerted.`,
+          },
+          { status: 403 }
+        );
+      }
+
+      // Rules 2, 3, 4: Shift schedule validation (30m early -> ON_TIME, +5m grace -> ON_TIME, >5m during shift -> LATE_IN, outside -> BLOCKED)
+      const scheduleResult = validateClockInSchedule(logTime, guard.shiftStart, guard.shiftEnd);
+      if (!scheduleResult.allowed) {
+        return NextResponse.json(
+          {
+            success: false,
+            blocked: true,
+            reason: 'OUTSIDE_SHIFT',
+            message: scheduleResult.message,
+          },
+          { status: 403 }
+        );
+      }
+
+      const logId = `LOG-${Date.now()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+
+      await insertAttendanceLog({
+        id: logId,
+        guardId: guard.id,
+        postId: post.id,
+        type: 'CLOCK_IN',
+        timestamp,
+        latitude: userLat,
+        longitude: userLng,
+        accuracy: userAcc,
+        distanceFromCenter: distance,
+        isWithinGeofence: 1,
+        status: scheduleResult.status, // 'ON_TIME' | 'LATE_IN'
+        selfieBase64: selfieBase64 || null,
+        isMockLocation: 0,
+        isOfflineSync: isOfflineSync ? 1 : 0,
+        reviewStatus: 'APPROVED',
+        reviewNotes: scheduleResult.notes,
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: scheduleResult.message,
+        log: {
+          id: logId,
+          guardName: guard.name,
+          postName: post.name,
+          type: 'CLOCK_IN',
+          timestamp,
+          distanceFromCenter: distance,
+          isWithinGeofence: true,
+          status: scheduleResult.status,
+          reviewStatus: 'APPROVED',
+        },
+      });
     }
 
-    const logId = `LOG-${Date.now()}-${Math.random().toString(36).substr(2, 5).toUpperCase()}`;
+    // =========================================================================
+    // CLOCK OUT RULES (5, 6)
+    // =========================================================================
+    // Rule 5: Cannot clock out without clocking in first
+    if (!isCurrentlyClockedIn) {
+      const wasAutoOut = latestValid?.type === 'CLOCK_OUT' && latestValid?.status === 'AUTO_OUT';
+      return NextResponse.json(
+        {
+          success: false,
+          blocked: true,
+          reason: wasAutoOut ? 'ALREADY_AUTO_OUT' : 'NOT_CLOCKED_IN',
+          message: wasAutoOut
+            ? 'Your previous shift was already automatically clocked out (AUTO_OUT) 4 hours after shift end.'
+            : 'You cannot clock out because you have not clocked in yet.',
+        },
+        { status: 400 }
+      );
+    }
+
+    // Rule 6: Clock-out window evaluation
+    // Before (shiftEnd - 5m) -> BLOCKED & flagged as EARLY_OUT (alert Admin)
+    // [shiftEnd - 5m, shiftEnd + 30m] -> ON_TIME
+    // (shiftEnd + 30m, shiftEnd + 4h) -> LATE_OUT
+    // >= (shiftEnd + 4h) -> AUTO_OUT
+    const clockOutEval = evaluateClockOutSchedule(
+      logTime,
+      new Date(latestValid.timestamp),
+      guard.shiftStart,
+      guard.shiftEnd
+    );
+
+    if (!clockOutEval.allowed && clockOutEval.status === 'EARLY_OUT') {
+      const alertId = `ALERT-OUT-${Date.now()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+
+      await insertAttendanceLog({
+        id: alertId,
+        guardId: guard.id,
+        postId: post.id,
+        type: 'CLOCK_OUT_ATTEMPT',
+        timestamp,
+        latitude: userLat,
+        longitude: userLng,
+        accuracy: userAcc,
+        distanceFromCenter: distance,
+        isWithinGeofence: isWithin ? 1 : 0,
+        status: 'EARLY_OUT',
+        selfieBase64: selfieBase64 || null,
+        isMockLocation: isMockLocation ? 1 : 0,
+        isOfflineSync: isOfflineSync ? 1 : 0,
+        reviewStatus: 'PENDING',
+        reviewNotes: clockOutEval.notes,
+      });
+
+      const alertMsg = `🚨 *EARLY CLOCK-OUT ATTEMPT BLOCKED (EARLY_OUT)*\nGuard: ${guard.name} (${guard.id})\nPost: ${post.name}\nShift: ${guard.shiftStart} - ${guard.shiftEnd}\nDetails: ${clockOutEval.notes}\nAction: Clock-out rejected; officer remains on duty`;
+      sendTelegramAlert(alertMsg).catch(() => {});
+
+      return NextResponse.json(
+        {
+          success: false,
+          blocked: true,
+          reason: 'EARLY_OUT',
+          alertSent: true,
+          allowedFromTime: clockOutEval.allowedFromTime,
+          message: clockOutEval.message,
+        },
+        { status: 403 }
+      );
+    }
+
+    const logId = `LOG-${Date.now()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
 
     await insertAttendanceLog({
       id: logId,
       guardId: guard.id,
       postId: post.id,
-      type,
-      timestamp,
+      type: 'CLOCK_OUT',
+      timestamp: clockOutEval.shouldAutoClockOut ? clockOutEval.autoClockOutAt.toISOString() : timestamp,
       latitude: userLat,
       longitude: userLng,
       accuracy: userAcc,
-      distanceFromCenter: geofenceResult.distance,
-      isWithinGeofence: geofenceResult.isWithin ? 1 : 0,
-      status,
+      distanceFromCenter: distance,
+      isWithinGeofence: isWithin ? 1 : 0,
+      status: clockOutEval.status, // 'ON_TIME' | 'LATE_OUT' | 'AUTO_OUT'
       selfieBase64: selfieBase64 || null,
       isMockLocation: isMockLocation ? 1 : 0,
       isOfflineSync: isOfflineSync ? 1 : 0,
-      reviewStatus,
-      reviewNotes,
+      reviewStatus: 'APPROVED',
+      reviewNotes: clockOutEval.notes,
     });
-
-    // 4. Instant Telegram Alert on Flagged Incidents
-    if (status === 'FLAGGED_OUT_OF_BOUNDS') {
-      const alertMsg = `⚠️ *SECURITY INTEGRITY BREACH FLAGGED*\nGuard: ${guard.name} (${guard.id})\nPost: ${post.name}\nAction: ${type}\nDistance: ${geofenceResult.distance}m from center (Fence: ${post.radius}m)\nStatus: Pending Investigation`;
-      sendTelegramAlert(alertMsg).catch(() => {});
-    }
 
     return NextResponse.json({
       success: true,
-      message: status === 'FLAGGED_OUT_OF_BOUNDS'
-        ? `Location outside allowed radius (${geofenceResult.distance}m). Attendance flagged for supervisory review.`
-        : `${type === 'CLOCK_IN' ? 'Clock-in' : 'Clock-out'} verified successfully.`,
+      message: clockOutEval.message,
       log: {
         id: logId,
         guardName: guard.name,
         postName: post.name,
-        type,
-        timestamp,
-        distanceFromCenter: geofenceResult.distance,
-        isWithinGeofence: geofenceResult.isWithin,
-        status,
-        reviewStatus,
+        type: 'CLOCK_OUT',
+        timestamp: clockOutEval.shouldAutoClockOut ? clockOutEval.autoClockOutAt.toISOString() : timestamp,
+        distanceFromCenter: distance,
+        isWithinGeofence: isWithin,
+        status: clockOutEval.status,
+        reviewStatus: 'APPROVED',
       },
     });
   } catch (error: any) {
     console.error('Error logging attendance:', error);
-    return NextResponse.json({ success: false, message: 'Server error processing attendance: ' + error.message }, { status: 500 });
+    return NextResponse.json(
+      { success: false, message: 'Server error processing attendance: ' + error.message },
+      { status: 500 }
+    );
   }
 }

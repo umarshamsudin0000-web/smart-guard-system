@@ -185,10 +185,18 @@ export default function ReportsPage() {
                           className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
                             log.type === 'CLOCK_IN'
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : log.type === 'CLOCK_IN_ATTEMPT' || log.type === 'CLOCK_OUT_ATTEMPT'
+                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
                               : 'bg-sky-50 text-sky-700 border border-sky-200'
                           }`}
                         >
-                          {log.type === 'CLOCK_IN' ? 'Clock In' : 'Clock Out'}
+                          {log.type === 'CLOCK_IN'
+                            ? 'Clock In'
+                            : log.type === 'CLOCK_IN_ATTEMPT'
+                            ? 'Blocked Clock-In'
+                            : log.type === 'CLOCK_OUT_ATTEMPT'
+                            ? 'Blocked Early Out'
+                            : 'Clock Out'}
                         </span>
                       </td>
                       <td className="py-2.5 px-3 font-semibold text-slate-800">
@@ -199,8 +207,10 @@ export default function ReportsPage() {
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                             log.status === 'ON_TIME'
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : log.status === 'LATE'
+                              : log.status === 'LATE_IN' || log.status === 'LATE_OUT' || log.status === 'LATE'
                               ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                              : log.status === 'AUTO_OUT'
+                              ? 'bg-purple-50 text-purple-700 border border-purple-200'
                               : 'bg-rose-50 text-rose-700 border border-rose-200'
                           }`}
                         >

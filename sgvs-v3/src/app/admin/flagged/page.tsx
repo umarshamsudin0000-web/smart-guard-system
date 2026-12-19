@@ -15,7 +15,7 @@ export default function FlaggedInquiriesPage() {
   const fetchFlagged = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/attendance?status=FLAGGED_OUT_OF_BOUNDS&limit=50');
+      const res = await fetch('/api/attendance?status=FLAGGED_OUT_OF_BOUNDS,EARLY_OUT&limit=50');
       const data = await res.json();
       if (data.success) {
         setFlaggedLogs(data.logs);
@@ -72,10 +72,10 @@ export default function FlaggedInquiriesPage() {
         <div>
           <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
             <ShieldAlert className="w-6 h-6 text-rose-600" />
-            Integrity & Out-of-Bounds Inquiries
+            Integrity & Flagged Incident Inquiries
           </h1>
           <p className="text-xs sm:text-sm text-slate-500">
-            Audit flagged attendance attempts outside post perimeter fences or detected by mock GPS heuristics.
+            Audit blocked out-of-bounds clock-in attempts, early clock-out (EARLY_OUT) attempts, and mock GPS alerts.
           </p>
         </div>
 
@@ -130,9 +130,29 @@ export default function FlaggedInquiriesPage() {
                         <span className="text-[10px] font-mono text-slate-500">{timeFormatted}</span>
                       </div>
                       <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-slate-600 truncate max-w-[150px]">{log.postName}</span>
+                        <span className="text-slate-600 truncate max-w-[140px]">{log.postName}</span>
                         <span className="text-rose-600 font-bold font-mono">
-                          +{Math.round(log.distanceFromCenter)}m away
+                          {log.status === 'EARLY_OUT' ? 'EARLY_OUT' : `${Math.round(log.distanceFromCenter)}m away`}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between mt-1.5">
+                        <span className="text-[10px] font-semibold text-rose-700">
+                          {log.type === 'CLOCK_IN_ATTEMPT'
+                            ? 'Blocked Clock-In Attempt'
+                            : log.type === 'CLOCK_OUT_ATTEMPT' || log.status === 'EARLY_OUT'
+                            ? 'Blocked Early Clock-Out'
+                            : log.type}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                            log.reviewStatus === 'APPROVED'
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : log.reviewStatus === 'REJECTED'
+                              ? 'bg-rose-100 text-rose-700'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {log.reviewStatus || 'PENDING'}
                         </span>
                       </div>
                     </div>
@@ -158,7 +178,11 @@ export default function FlaggedInquiriesPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                    Out of Bounds (+{Math.round(selectedLog.distanceFromCenter)}m)
+                    {selectedLog.status === 'EARLY_OUT' || selectedLog.type === 'CLOCK_OUT_ATTEMPT'
+                      ? 'EARLY_OUT (Blocked Early Clock-Out)'
+                      : selectedLog.type === 'CLOCK_IN_ATTEMPT'
+                      ? `Blocked Out-of-Bounds Clock-In (${Math.round(selectedLog.distanceFromCenter)}m)`
+                      : `Out of Bounds (${Math.round(selectedLog.distanceFromCenter)}m)`}
                   </span>
                 </div>
               </div>
@@ -187,7 +211,16 @@ export default function FlaggedInquiriesPage() {
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <span className="text-xs text-slate-400">No photo captured</span>
+                      <div className="text-center px-4">
+                        <ShieldAlert className="w-7 h-7 text-rose-400 mx-auto mb-1.5" />
+                        <span className="text-xs text-slate-300 font-semibold block">
+                          {selectedLog.type === 'CLOCK_IN_ATTEMPT'
+                            ? 'Clock-in blocked before selfie capture'
+                            : selectedLog.type === 'CLOCK_OUT_ATTEMPT' || selectedLog.status === 'EARLY_OUT'
+                            ? 'Early clock-out blocked before selfie capture'
+                            : 'No photo captured'}
+                        </span>
+                      </div>
                     )}
                   </div>
 

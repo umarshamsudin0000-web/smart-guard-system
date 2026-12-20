@@ -1,9 +1,42 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/data/latest_all.dart' as tz;
+import 'package:timezone/timezone.dart' as tz;
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
-void main() {
+final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
+    FlutterLocalNotificationsPlugin();
+
+const String kProductionGuardUrl =
+    'https://smart-guard-system-neon.vercel.app/guard/login';
+
+Future<void> _initLocalNotifications() async {
+  tz.initializeTimeZones();
+  try {
+    tz.setLocalLocation(tz.getLocation('Asia/Kuala_Lumpur'));
+  } catch (_) {}
+
+  const AndroidInitializationSettings initAndroid =
+      AndroidInitializationSettings('@mipmap/ic_launcher');
+
+  const InitializationSettings initSettings =
+      InitializationSettings(android: initAndroid);
+
+  await flutterLocalNotificationsPlugin.initialize(initSettings);
+
+  final androidPlugin = flutterLocalNotificationsPlugin
+      .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+  if (androidPlugin != null) {
+    await androidPlugin.requestNotificationsPermission();
+  }
+}
+
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await _initLocalNotifications();
   runApp(const SGVSApp());
 }
 
@@ -13,7 +46,7 @@ class SGVSApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'SGVS Guard V2',
+      title: 'SGVS Guard V3',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.light,
@@ -39,7 +72,7 @@ class GuardWebViewScreen extends StatefulWidget {
 
 class _GuardWebViewScreenState extends State<GuardWebViewScreen> {
   late final WebViewController _controller;
-  String _serverUrl = 'https://smart-guard-system.vercel.app/guard/login';
+  String _serverUrl = kProductionGuardUrl;
   bool _isLoading = true;
   bool _hasError = false;
   String _errorMessage = '';
@@ -56,6 +89,12 @@ class _GuardWebViewScreenState extends State<GuardWebViewScreen> {
     controller
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(const Color(0xFFF8FAFC))
+      ..addJavaScriptChannel(
+        'SGVSAndroidBridge',
+        onMessageReceived: (JavaScriptMessage message) {
+          _handleBridgeMessage(message.message);
+        },
+      )
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (String url) {
@@ -81,7 +120,7 @@ class _GuardWebViewScreenState extends State<GuardWebViewScreen> {
 
     // Grant WebRTC Camera and Geolocation in Android WebView
     if (controller.platform is AndroidWebViewController) {
-      AndroidWebViewController.enableDebugging(true);
+      AndroidWebViewController.enableDebugging(false);
       final androidController = controller.platform as AndroidWebViewController;
       androidController.setMediaPlaybackRequiresUserGesture(false);
 
@@ -100,6 +139,136 @@ class _GuardWebViewScreenState extends State<GuardWebViewScreen> {
     _controller.loadRequest(Uri.parse(_serverUrl));
   }
 
+  Future<void> _handleBridgeMessage(String raw) async {
+    try {
+      final Map<String, dynamic> data = jsonDecode(raw);
+      final String action = data['action']?.toString() ?? '';
+
+      if (action == 'cancelShiftReminders') {
+        await flutterLocalNotificationsPlugin.cancel(101);
+        await flutterLocalNotificationsPlugin.cancel(102);
+        return;
+      }
+
+      if (action == 'scheduleShiftReminders') {
+        final String shiftStart = data['shiftStart']?.toString() ?? '08:00';
+        final String shiftEnd = data['shiftEnd']?.toString() ?? '20:00';
+        final String postName = data['postName']?.toString() ?? 'Assigned Post';
+        final String lang = data['lang']?.toString() ?? 'en';
+
+        await _scheduleDailyShiftAlarms(
+          shiftStart: shiftStart,
+          shiftEnd: shiftEnd,
+          postName: postName,
+          lang: lang,
+        );
+      }
+    } catch (e) {
+      debugPrint('SGVSAndroidBridge error: $e');
+    }
+  }
+
+  tz.TZDateTime _nextInstanceOfMinutesOffset(String hhmm, int offsetMinutes) {
+    final parts = hhmm.split(':');
+    final int hour = int.tryParse(parts.isNotEmpty ? parts[0] : '8') ?? 8;
+    final int minute = int.tryParse(parts.length > 1 ? parts[1] : '0') ?? 0;
+
+    final location = tz.getLocation('Asia/Kuala_Lumpur');
+    final tz.TZDateTime now = tz.TZDateTime.now(location);
+
+    tz.TZDateTime target = tz.TZDateTime(
+      location,
+      now.year,
+      now.month,
+      now.day,
+      hour,
+      minute,
+    ).add(Duration(minutes: offsetMinutes));
+
+    if (target.isBefore(now)) {
+      target = target.add(const Duration(days: 1));
+    }
+    return target;
+  }
+
+  Future<void> _scheduleDailyShiftAlarms({
+    required String shiftStart,
+    required String shiftEnd,
+    required String postName,
+    required String lang,
+  }) async {
+    final String shiftLabel = '$shiftStart - $shiftEnd';
+
+    // Localized notification text (EN / BM / Nepali)
+    String startTitle = 'Shift Starting Soon';
+    String startBody =
+        'Your shift ($shiftLabel) at $postName starts in 30 minutes. Clock-in is now open!';
+    String endTitle = 'Shift Ending Soon';
+    String endBody =
+        'Your shift ($shiftLabel) ends in 5 minutes. Clock-out is now open!';
+
+    if (lang == 'ms') {
+      startTitle = 'Syif Akan Bermula';
+      startBody =
+          'Syif anda ($shiftLabel) di $postName bermula dalam 30 minit. Clock-in kini dibuka!';
+      endTitle = 'Syif Hampir Tamat';
+      endBody =
+          'Syif anda ($shiftLabel) tamat dalam 5 minit. Clock-out kini dibuka!';
+    } else if (lang == 'ne') {
+      startTitle = 'सिफ्ट सुरु हुन लागेको छ';
+      startBody =
+          'तपाईंको सिफ्ट ($shiftLabel) सुरु हुन ३० मिनेट बाँकी छ। क्लक-इन खुला छ!';
+      endTitle = 'सिफ्ट सकिन लागेको छ';
+      endBody =
+          'तपाईंको सिफ्ट ($shiftLabel) सकिन ५ मिनेट बाँकी छ। क्लक-आउट खुला छ!';
+    }
+
+    const AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
+      'sgvs_shift_reminders',
+      'Shift Reminders',
+      channelDescription: 'Reminders 30 minutes before shift start and 5 minutes before shift end',
+      importance: Importance.max,
+      priority: Priority.high,
+      playSound: true,
+      enableVibration: true,
+    );
+
+    const NotificationDetails notifDetails =
+        NotificationDetails(android: androidDetails);
+
+    // 1. Schedule 30 minutes before shift start (daily recurring)
+    final tz.TZDateTime startReminderTime =
+        _nextInstanceOfMinutesOffset(shiftStart, -30);
+    await flutterLocalNotificationsPlugin.cancel(101);
+    await flutterLocalNotificationsPlugin.zonedSchedule(
+      101,
+      startTitle,
+      startBody,
+      startReminderTime,
+      notifDetails,
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      uiLocalNotificationDateInterpretation:
+          UILocalNotificationDateInterpretation.absoluteTime,
+      matchDateTimeComponents: DateTimeComponents.time,
+    );
+
+    // 2. Schedule 5 minutes before shift end (daily recurring)
+    final tz.TZDateTime endReminderTime =
+        _nextInstanceOfMinutesOffset(shiftEnd, -5);
+    await flutterLocalNotificationsPlugin.cancel(102);
+    await flutterLocalNotificationsPlugin.zonedSchedule(
+      102,
+      endTitle,
+      endBody,
+      endReminderTime,
+      notifDetails,
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      uiLocalNotificationDateInterpretation:
+          UILocalNotificationDateInterpretation.absoluteTime,
+      matchDateTimeComponents: DateTimeComponents.time,
+    );
+  }
+
   void _showChangeServerDialog() {
     final textController = TextEditingController(text: _serverUrl);
     showDialog(
@@ -107,13 +276,16 @@ class _GuardWebViewScreenState extends State<GuardWebViewScreen> {
       builder: (context) => AlertDialog(
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Server Configuration', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+        title: const Text(
+          'Server Configuration',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Specify production live endpoint or local network host IP:',
+              'Production live server URL for SGVS V3:',
               style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
             ),
             const SizedBox(height: 12),
@@ -123,9 +295,12 @@ class _GuardWebViewScreenState extends State<GuardWebViewScreen> {
               decoration: InputDecoration(
                 filled: true,
                 fillColor: const Color(0xFFF1F5F9),
-                hintText: 'https://smart-guard-system.vercel.app/guard/login',
+                hintText: kProductionGuardUrl,
                 hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
               ),
             ),
             const SizedBox(height: 10),
@@ -133,12 +308,8 @@ class _GuardWebViewScreenState extends State<GuardWebViewScreen> {
               spacing: 6,
               children: [
                 ActionChip(
-                  label: const Text('Live Production', style: TextStyle(fontSize: 10)),
-                  onPressed: () => textController.text = 'https://smart-guard-system.vercel.app/guard/login',
-                ),
-                ActionChip(
-                  label: const Text('Local Host (Port 3000)', style: TextStyle(fontSize: 10)),
-                  onPressed: () => textController.text = 'http://192.168.0.14:3000/guard/login',
+                  label: const Text('Live Production (SGVS V3)', style: TextStyle(fontSize: 10)),
+                  onPressed: () => textController.text = kProductionGuardUrl,
                 ),
               ],
             ),
@@ -172,6 +343,18 @@ class _GuardWebViewScreenState extends State<GuardWebViewScreen> {
     );
   }
 
+  Widget _buildWebView() {
+    if (_controller.platform is AndroidWebViewController) {
+      return WebViewWidget.fromPlatformCreationParams(
+        params: AndroidWebViewWidgetCreationParams(
+          controller: _controller.platform as AndroidWebViewController,
+          displayWithHybridComposition: true,
+        ),
+      );
+    }
+    return WebViewWidget(controller: _controller);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -192,8 +375,14 @@ class _GuardWebViewScreenState extends State<GuardWebViewScreen> {
             const Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('SGVS GUARD V2', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
-                Text('Geofencing & Patrol System', style: TextStyle(fontSize: 9, color: Color(0xFF64748B))),
+                Text(
+                  'SGVS GUARD V3',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                ),
+                Text(
+                  'Geofencing & Patrol System',
+                  style: TextStyle(fontSize: 9, color: Color(0xFF64748B)),
+                ),
               ],
             ),
           ],
@@ -213,7 +402,7 @@ class _GuardWebViewScreenState extends State<GuardWebViewScreen> {
       ),
       body: Stack(
         children: [
-          WebViewWidget(controller: _controller),
+          _buildWebView(),
           if (_isLoading)
             const Center(
               child: CircularProgressIndicator(
@@ -237,7 +426,7 @@ class _GuardWebViewScreenState extends State<GuardWebViewScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Target URL: $_serverUrl\nPlease ensure your device has internet access or local network connectivity.',
+                      'Target URL: $_serverUrl\nPlease ensure your device has internet access.\n($_errorMessage)',
                       style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                       textAlign: TextAlign.center,
                     ),

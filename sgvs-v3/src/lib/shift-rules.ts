@@ -230,6 +230,67 @@ export function getShiftWindowForClockInTime(
   return candidates[0];
 }
 
+export interface ActiveShiftReminder {
+  type: 'SHIFT_STARTING' | 'SHIFT_ENDING';
+  minsRemaining: number;
+  reminderKey: string;
+  shiftLabel: string;
+}
+
+/**
+ * Checks whether an in-app shift reminder should be shown right now:
+ * - SHIFT_STARTING: guard is NOT clocked in and now is within [shiftStart - 30m, shiftStart + 5m]
+ * - SHIFT_ENDING: guard IS clocked in and now is within [shiftEnd - 5m, shiftEnd + 30m]
+ */
+export function getActiveShiftReminder(
+  now: Date,
+  isClockedIn: boolean,
+  clockInTime: Date | null | undefined,
+  shiftStartStr?: string,
+  shiftEndStr?: string,
+  offsetMinutes: number = SHIFT_TIMEZONE_OFFSET_MINUTES
+): ActiveShiftReminder | null {
+  const nowMs = now.getTime();
+  const shiftLabel = `${shiftStartStr || '08:00'} - ${shiftEndStr || '20:00'}`;
+
+  if (!isClockedIn) {
+    const candidates = [-1, 0, 1].map((delta) =>
+      buildShiftWindowForDay(now, delta, shiftStartStr, shiftEndStr, offsetMinutes)
+    );
+    const startingSoon = candidates.find(
+      (w) => nowMs >= w.earlyClockInStart.getTime() && nowMs <= w.onTimeClockInEnd.getTime()
+    );
+    if (startingSoon) {
+      const minsRemaining = Math.max(0, Math.ceil((startingSoon.start.getTime() - nowMs) / MINUTE_MS));
+      return {
+        type: 'SHIFT_STARTING',
+        minsRemaining,
+        reminderKey: `start-${startingSoon.start.toISOString()}`,
+        shiftLabel,
+      };
+    }
+    return null;
+  }
+
+  if (clockInTime) {
+    const shiftWindow = getShiftWindowForClockInTime(clockInTime, shiftStartStr, shiftEndStr, offsetMinutes);
+    if (
+      nowMs >= shiftWindow.onTimeClockOutStart.getTime() &&
+      nowMs <= shiftWindow.onTimeClockOutEnd.getTime()
+    ) {
+      const minsRemaining = Math.max(0, Math.ceil((shiftWindow.end.getTime() - nowMs) / MINUTE_MS));
+      return {
+        type: 'SHIFT_ENDING',
+        minsRemaining,
+        reminderKey: `end-${shiftWindow.end.toISOString()}`,
+        shiftLabel,
+      };
+    }
+  }
+
+  return null;
+}
+
 export interface PatrolAccessResult {
   allowed: boolean;
   reason: 'ALLOWED' | 'NOT_CLOCKED_IN' | 'SHIFT_ENDED';

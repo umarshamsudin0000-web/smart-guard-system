@@ -43,11 +43,10 @@ next-env.d.ts
 
 # Android & Flutter binaries
 *.apk
+!public/smart-guard.apk
 *.aab
 /guard_mobile_app/build/
 /guard_mobile_app/.dart_tool/
 /guard_mobile_app/.flutter-plugins
 /guard_mobile_app/.flutter-plugins-dependencies
 /guard_mobile_app/android/.gradle/
-/public/smart-guard.apk
-public/*.apk

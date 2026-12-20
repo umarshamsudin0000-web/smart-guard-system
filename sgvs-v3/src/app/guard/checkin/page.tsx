@@ -18,6 +18,8 @@ import {
   BookOpen,
   X,
   Lock,
+  Bell,
+  BellRing,
 } from 'lucide-react';
 import OfflineBanner from '@/components/OfflineBanner';
 import CameraCapture from '@/components/CameraCapture';
@@ -29,8 +31,18 @@ import {
   evaluateClockOutSchedule,
   validatePatrolAccess,
   formatTimeInShiftZone,
+  getActiveShiftReminder,
 } from '@/lib/shift-rules';
 import { useGuardLanguage } from '@/lib/guard-i18n';
+import {
+  playReminderChime,
+  sendBrowserNotification,
+  getBrowserNotificationStatus,
+  requestBrowserNotificationPermission,
+  syncAndroidApkShiftReminders,
+  cancelAndroidApkShiftReminders,
+  isRunningInsideAndroidApk,
+} from '@/lib/shift-notifications';
 
 interface GuardSession {
   id: string;
@@ -55,8 +67,11 @@ interface PopupAlert {
 
 export default function GuardCheckin() {
   const router = useRouter();
-  const { t } = useGuardLanguage();
+  const { lang, t } = useGuardLanguage();
   const [guard, setGuard] = useState<GuardSession | null>(null);
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>('default');
+  const [dismissedReminderKey, setDismissedReminderKey] = useState<string | null>(null);
+  const [insideApk, setInsideApk] = useState(false);
 
   // Real GPS State
   const [currentLat, setCurrentLat] = useState<number | null>(null);
@@ -89,6 +104,8 @@ export default function GuardCheckin() {
   const [popupAlert, setPopupAlert] = useState<PopupAlert | null>(null);
 
   useEffect(() => {
+    setNotifPerm(getBrowserNotificationStatus());
+    setInsideApk(isRunningInsideAndroidApk());
     const timer = setInterval(() => setNowTick(new Date()), 30000);
     return () => clearInterval(timer);
   }, []);
@@ -211,7 +228,69 @@ export default function GuardCheckin() {
     }
   }, [guard, requestRealLocation, checkRecentAttendance]);
 
+  // Sync native Android APK lock-screen reminders whenever guard, shift, or language changes
+  useEffect(() => {
+    if (!guard) return;
+    syncAndroidApkShiftReminders({
+      guardId: guard.id,
+      guardName: guard.name,
+      postName: guard.postName,
+      shiftStart: guard.shiftStart,
+      shiftEnd: guard.shiftEnd,
+      lang,
+      isClockedIn: todayRecord.isClockedIn,
+    });
+  }, [guard, lang, todayRecord.isClockedIn]);
+
+  // Fire in-app audio chime & browser notification once per active shift reminder window
+  const activeReminder = guard
+    ? getActiveShiftReminder(
+        nowTick,
+        todayRecord.isClockedIn,
+        todayRecord.clockInTime ? new Date(todayRecord.clockInTime) : null,
+        guard.shiftStart,
+        guard.shiftEnd
+      )
+    : null;
+
+  useEffect(() => {
+    if (!activeReminder) return;
+    const storageKey = `sgvs_reminded_${activeReminder.reminderKey}`;
+    if (typeof window !== 'undefined' && !sessionStorage.getItem(storageKey)) {
+      sessionStorage.setItem(storageKey, '1');
+      playReminderChime();
+      const title =
+        activeReminder.type === 'SHIFT_STARTING'
+          ? t('reminderShiftStartingTitle')
+          : t('reminderShiftEndingTitle');
+      const body =
+        activeReminder.type === 'SHIFT_STARTING'
+          ? activeReminder.minsRemaining > 0
+            ? t('reminderShiftStartingBody', {
+                shift: activeReminder.shiftLabel,
+                mins: activeReminder.minsRemaining,
+              })
+            : t('reminderShiftStartedBody', { shift: activeReminder.shiftLabel })
+          : activeReminder.minsRemaining > 0
+          ? t('reminderShiftEndingBody', {
+              shift: activeReminder.shiftLabel,
+              mins: activeReminder.minsRemaining,
+            })
+          : t('reminderShiftEndedBody', { shift: activeReminder.shiftLabel });
+      sendBrowserNotification(title, body);
+    }
+  }, [activeReminder, t]);
+
+  const handleEnableBrowserAlerts = async () => {
+    const result = await requestBrowserNotificationPermission();
+    setNotifPerm(result);
+    if (result === 'granted') {
+      playReminderChime();
+    }
+  };
+
   const handleLogout = () => {
+    cancelAndroidApkShiftReminders();
     localStorage.removeItem('sgvs_guard_session');
     router.push('/guard/login');
   };
@@ -610,14 +689,85 @@ export default function GuardCheckin() {
           </div>
         </div>
 
-        {/* 3-Language Switcher Bar */}
-        <div className="flex items-center justify-end pt-0.5">
+        {/* 3-Language Switcher + Shift Alerts Bar */}
+        <div className="flex items-center justify-between pt-0.5 gap-2">
+          {!insideApk && notifPerm !== 'unsupported' ? (
+            notifPerm === 'granted' ? (
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-1 rounded-lg">
+                <BellRing className="w-3 h-3" />
+                {t('reminderAlertsActive')}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={handleEnableBrowserAlerts}
+                className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 px-2 py-1 rounded-lg transition"
+              >
+                <Bell className="w-3 h-3" />
+                {t('reminderEnableAlerts')}
+              </button>
+            )
+          ) : (
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-1 rounded-lg">
+              <BellRing className="w-3 h-3" />
+              {t('reminderAlertsActive')}
+            </span>
+          )}
           <GuardLanguageSwitcher compact />
         </div>
       </header>
 
       {/* Main Action Workspace */}
       <main className="p-4 flex-1 space-y-4">
+        {/* Live Shift Reminder Banner (30m before shift start / 5m before shift end) */}
+        {activeReminder && dismissedReminderKey !== activeReminder.reminderKey && (
+          <div
+            className={`p-4 rounded-2xl border shadow-sm flex items-start gap-3 ${
+              activeReminder.type === 'SHIFT_STARTING'
+                ? 'bg-sky-50 border-sky-200 text-sky-900'
+                : 'bg-amber-50 border-amber-300 text-amber-900'
+            }`}
+          >
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                activeReminder.type === 'SHIFT_STARTING'
+                  ? 'bg-sky-600 text-white'
+                  : 'bg-amber-500 text-white'
+              }`}
+            >
+              <BellRing className="w-4 h-4 animate-bounce" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider">
+                {activeReminder.type === 'SHIFT_STARTING'
+                  ? t('reminderShiftStartingTitle')
+                  : t('reminderShiftEndingTitle')}
+              </h3>
+              <p className="text-xs mt-0.5 leading-relaxed">
+                {activeReminder.type === 'SHIFT_STARTING'
+                  ? activeReminder.minsRemaining > 0
+                    ? t('reminderShiftStartingBody', {
+                        shift: activeReminder.shiftLabel,
+                        mins: activeReminder.minsRemaining,
+                      })
+                    : t('reminderShiftStartedBody', { shift: activeReminder.shiftLabel })
+                  : activeReminder.minsRemaining > 0
+                  ? t('reminderShiftEndingBody', {
+                      shift: activeReminder.shiftLabel,
+                      mins: activeReminder.minsRemaining,
+                    })
+                  : t('reminderShiftEndedBody', { shift: activeReminder.shiftLabel })}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDismissedReminderKey(activeReminder.reminderKey)}
+              className="p-1 rounded-lg opacity-60 hover:opacity-100"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {/* Feedback Alert */}
         {feedbackMsg && (
           <div

@@ -182,6 +182,14 @@ const translations = {
     badgeFaceMismatch: 'ADMIN ALERTED • FACE MISMATCH',
     titleFaceMismatch: 'Face Verification Failed',
     msgFaceMismatch: 'Your selfie does not match the registered photo for {name} (match: {score}%). Clock-in is blocked and Admin has been alerted.',
+    reminderShiftStartingTitle: 'Shift Starting Soon',
+    reminderShiftStartingBody: 'Your shift ({shift}) starts in {mins} min. Clock-in is now open!',
+    reminderShiftStartedBody: 'Your shift ({shift}) is starting now — please clock in!',
+    reminderShiftEndingTitle: 'Shift Ending Soon',
+    reminderShiftEndingBody: 'Your shift ({shift}) ends in {mins} min. Clock-out is now open!',
+    reminderShiftEndedBody: 'Your shift ({shift}) has ended — please clock out now!',
+    reminderEnableAlerts: 'Enable Shift Alerts',
+    reminderAlertsActive: 'Shift Alerts On',
 
     // Offline Banner
     offlineModeActive: 'Offline Mode Active',
@@ -361,6 +369,14 @@ const translations = {
     badgeFaceMismatch: 'ADMIN DIMAKLUMKAN • WAJAH TIDAK SEPADAN',
     titleFaceMismatch: 'Pengesahan Wajah Gagal',
     msgFaceMismatch: 'Swafoto anda tidak sepadan dengan foto berdaftar bagi {name} (padanan: {score}%). Tindakan disekat dan Admin telah dimaklumkan.',
+    reminderShiftStartingTitle: 'Syif Akan Bermula',
+    reminderShiftStartingBody: 'Syif anda ({shift}) bermula dalam {mins} minit. Clock-in kini dibuka!',
+    reminderShiftStartedBody: 'Syif anda ({shift}) bermula sekarang — sila clock-in!',
+    reminderShiftEndingTitle: 'Syif Hampir Tamat',
+    reminderShiftEndingBody: 'Syif anda ({shift}) tamat dalam {mins} minit. Clock-out kini dibuka!',
+    reminderShiftEndedBody: 'Syif anda ({shift}) telah tamat — sila clock-out sekarang!',
+    reminderEnableAlerts: 'Aktifkan Peringatan',
+    reminderAlertsActive: 'Peringatan Aktif',
 
     // Offline Banner
     offlineModeActive: 'Mod Luar Talian Aktif',
@@ -540,6 +556,14 @@ const translations = {
     badgeFaceMismatch: 'एडमिनलाई खबर • अनुहार मिलेन',
     titleFaceMismatch: 'अनुहार प्रमाणीकरण असफल',
     msgFaceMismatch: 'तपाईंको सेल्फी {name} को दर्ता गरिएको फोटोसँग मिलेन (मिलान: {score}%)। कार्य रोकियो र एडमिनलाई खबर पठाइएको छ।',
+    reminderShiftStartingTitle: 'सिफ्ट सुरु हुन लागेको छ',
+    reminderShiftStartingBody: 'तपाईंको सिफ्ट ({shift}) {mins} मिनेटमा सुरु हुँदैछ। क्लक-इन खुला छ!',
+    reminderShiftStartedBody: 'तपाईंको सिफ्ट ({shift}) सुरु भइसक्यो — कृपया क्लक-इन गर्नुहोस्!',
+    reminderShiftEndingTitle: 'सिफ्ट सकिन लागेको छ',
+    reminderShiftEndingBody: 'तपाईंको सिफ्ट ({shift}) {mins} मिनेटमा सकिँदैछ। क्लक-आउट खुला छ!',
+    reminderShiftEndedBody: 'तपाईंको सिफ्ट ({shift}) सकियो — कृपया क्लक-आउट गर्नुहोस्!',
+    reminderEnableAlerts: 'अलर्ट अन गर्नुहोस्',
+    reminderAlertsActive: 'अलर्ट सक्रिय',
 
     // Offline Banner
     offlineModeActive: 'अफलाइन मोड सक्रिय',

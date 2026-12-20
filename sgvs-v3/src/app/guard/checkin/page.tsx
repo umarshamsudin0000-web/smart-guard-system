@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
 import {
   MapPin,
   Clock,
@@ -15,7 +14,6 @@ import {
   ArrowRight,
   ShieldCheck,
   ShieldAlert,
-  BookOpen,
   X,
   Lock,
   Bell,
@@ -666,13 +664,6 @@ export default function GuardCheckin() {
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            <Link
-              href="/admin/guide"
-              className="p-2 text-slate-500 hover:text-sky-600 hover:bg-slate-50 rounded-xl transition"
-              title="System Guide"
-            >
-              <BookOpen className="w-4 h-4" />
-            </Link>
             <button
               onClick={() => router.push('/guard/history')}
               className="p-2 text-slate-500 hover:text-sky-600 hover:bg-slate-50 rounded-xl transition"

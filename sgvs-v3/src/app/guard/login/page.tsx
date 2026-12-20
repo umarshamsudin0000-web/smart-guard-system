@@ -160,12 +160,9 @@ export default function GuardLogin() {
 
       {/* Footer Info */}
       <div className="py-6 text-center">
-        <a
-          href="/admin"
-          className="text-xs text-slate-500 hover:text-slate-800 transition font-medium underline underline-offset-4"
-        >
-          {t('opsPortalLink')}
-        </a>
+        <p className="text-[11px] text-slate-400 font-medium">
+          {t('footerText')}
+        </p>
       </div>
     </div>
   );

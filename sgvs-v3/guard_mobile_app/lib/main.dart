@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
@@ -11,6 +12,19 @@ final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
 
 const String kProductionGuardUrl =
     'https://smart-guard-system-neon.vercel.app/guard/login';
+
+const MethodChannel _dialerChannel =
+    MethodChannel('com.sgvs.guard_mobile_app/dialer');
+
+Future<void> _openNativeDialer(String phone) async {
+  final cleaned = phone.replaceAll('tel:', '').trim();
+  if (cleaned.isEmpty) return;
+  try {
+    await _dialerChannel.invokeMethod('dialNumber', {'phone': cleaned});
+  } catch (e) {
+    debugPrint('Native dialer error: $e');
+  }
+}
 
 Future<void> _initLocalNotifications() async {
   tz.initializeTimeZones();
@@ -97,6 +111,13 @@ class _GuardWebViewScreenState extends State<GuardWebViewScreen> {
       )
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (NavigationRequest request) {
+            if (request.url.startsWith('tel:')) {
+              _openNativeDialer(request.url);
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
           onPageStarted: (String url) {
             setState(() {
               _isLoading = true;
@@ -143,6 +164,12 @@ class _GuardWebViewScreenState extends State<GuardWebViewScreen> {
     try {
       final Map<String, dynamic> data = jsonDecode(raw);
       final String action = data['action']?.toString() ?? '';
+
+      if (action == 'dialNumber') {
+        final String phone = data['phone']?.toString() ?? '';
+        await _openNativeDialer(phone);
+        return;
+      }
 
       if (action == 'cancelShiftReminders') {
         await flutterLocalNotificationsPlugin.cancel(101);

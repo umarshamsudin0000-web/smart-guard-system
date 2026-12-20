@@ -78,18 +78,23 @@ export default function AdminDashboard() {
   }, []);
 
   const activeGuardsCount = guards.filter((g) => g.lastAction === 'CLOCK_IN').length;
-  const pendingFlaggedAlerts = logs.filter(
-    (l) =>
-      (l.status === 'FLAGGED_OUT_OF_BOUNDS' ||
-        l.status === 'EARLY_OUT' ||
-        l.status === 'FACE_MISMATCH') &&
-      l.reviewStatus === 'PENDING'
-  );
+  const pendingFlaggedAlerts = logs
+    .filter(
+      (l) =>
+        (l.status === 'SOS_EMERGENCY' ||
+          l.status === 'FLAGGED_OUT_OF_BOUNDS' ||
+          l.status === 'EARLY_OUT' ||
+          l.status === 'FACE_MISMATCH') &&
+        l.reviewStatus === 'PENDING'
+    )
+    .sort((a, b) => (a.status === 'SOS_EMERGENCY' ? -1 : b.status === 'SOS_EMERGENCY' ? 1 : 0));
   const flaggedCount = logs.filter(
     (l) =>
+      l.status === 'SOS_EMERGENCY' ||
       l.status === 'FLAGGED_OUT_OF_BOUNDS' ||
       l.status === 'EARLY_OUT' ||
       l.status === 'FACE_MISMATCH' ||
+      l.type === 'SOS_ALERT' ||
       l.type === 'CLOCK_IN_ATTEMPT' ||
       l.type === 'CLOCK_OUT_ATTEMPT'
   ).length;
@@ -119,23 +124,52 @@ export default function AdminDashboard() {
         </button>
       </div>
 
-      {/* Live Flagged Incident Alert Banner (Out-of-Bounds / Early Clock-Out) */}
+      {/* Live Flagged Incident Alert Banner (SOS / Face Mismatch / Out-of-Bounds / Early Out) */}
       {pendingFlaggedAlerts.length > 0 && (
-        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div
+          className={`p-4 rounded-2xl shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            pendingFlaggedAlerts[0].status === 'SOS_EMERGENCY'
+              ? 'bg-red-600 text-white border-2 border-red-700 animate-pulse'
+              : 'bg-rose-50 border border-rose-200'
+          }`}
+        >
           <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+            <div
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                pendingFlaggedAlerts[0].status === 'SOS_EMERGENCY'
+                  ? 'bg-white text-red-600'
+                  : 'bg-rose-600 text-white'
+              }`}
+            >
               <AlertTriangle className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-xs font-extrabold text-rose-900 uppercase tracking-wider">
-                {pendingFlaggedAlerts[0].status === 'FACE_MISMATCH'
+              <h3
+                className={`text-xs font-extrabold uppercase tracking-wider ${
+                  pendingFlaggedAlerts[0].status === 'SOS_EMERGENCY' ? 'text-white' : 'text-rose-900'
+                }`}
+              >
+                {pendingFlaggedAlerts[0].status === 'SOS_EMERGENCY'
+                  ? `🆘 SOS EMERGENCY ALERT (${pendingFlaggedAlerts.length} Pending)`
+                  : pendingFlaggedAlerts[0].status === 'FACE_MISMATCH'
                   ? `Face Mismatch Alert (${pendingFlaggedAlerts.length} Pending)`
                   : pendingFlaggedAlerts[0].status === 'EARLY_OUT'
                   ? `Early Clock-Out Alert (${pendingFlaggedAlerts.length} Pending)`
                   : `Out-of-Bounds Clock-In Alert (${pendingFlaggedAlerts.length} Pending)`}
               </h3>
-              <p className="text-xs text-rose-800 mt-0.5">
-                {pendingFlaggedAlerts[0].status === 'FACE_MISMATCH' ? (
+              <p
+                className={`text-xs mt-0.5 ${
+                  pendingFlaggedAlerts[0].status === 'SOS_EMERGENCY' ? 'text-red-50' : 'text-rose-800'
+                }`}
+              >
+                {pendingFlaggedAlerts[0].status === 'SOS_EMERGENCY' ? (
+                  <>
+                    <b>{pendingFlaggedAlerts[0].guardName}</b> triggered an SOS Emergency at{' '}
+                    <b>{pendingFlaggedAlerts[0].postName}</b> (GPS:{' '}
+                    {Number(pendingFlaggedAlerts[0].latitude).toFixed(5)},{' '}
+                    {Number(pendingFlaggedAlerts[0].longitude).toFixed(5)}).
+                  </>
+                ) : pendingFlaggedAlerts[0].status === 'FACE_MISMATCH' ? (
                   <>
                     Selfie face verification failed for <b>{pendingFlaggedAlerts[0].guardName}</b> at{' '}
                     <b>{pendingFlaggedAlerts[0].postName}</b> (blocked as <b>FACE_MISMATCH</b>).
@@ -156,9 +190,13 @@ export default function AdminDashboard() {
           </div>
           <Link
             href="/admin/flagged"
-            className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs text-center shrink-0 transition"
+            className={`px-3.5 py-2 rounded-xl font-bold text-xs text-center shrink-0 transition ${
+              pendingFlaggedAlerts[0].status === 'SOS_EMERGENCY'
+                ? 'bg-white text-red-700 hover:bg-red-50'
+                : 'bg-rose-600 hover:bg-rose-700 text-white'
+            }`}
           >
-            Inspect Alert →
+            {pendingFlaggedAlerts[0].status === 'SOS_EMERGENCY' ? 'View SOS Location →' : 'Inspect Alert →'}
           </Link>
         </div>
       )}
@@ -409,6 +447,7 @@ export default function AdminDashboard() {
                 </tr>
               ) : (
                 logs.slice(0, 10).map((log) => {
+                  const isSos = log.status === 'SOS_EMERGENCY' || log.type === 'SOS_ALERT';
                   const isFaceMismatch = log.status === 'FACE_MISMATCH';
                   const isOutOfBounds = log.status === 'FLAGGED_OUT_OF_BOUNDS';
                   const isEarlyOut = log.status === 'EARLY_OUT';
@@ -427,14 +466,18 @@ export default function AdminDashboard() {
                       <td className="py-3 px-3">
                         <span
                           className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
-                            log.type === 'CLOCK_IN'
+                            log.type === 'SOS_ALERT'
+                              ? 'bg-red-600 text-white border border-red-700'
+                              : log.type === 'CLOCK_IN'
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                               : log.type === 'CLOCK_IN_ATTEMPT' || log.type === 'CLOCK_OUT_ATTEMPT'
                               ? 'bg-rose-50 text-rose-700 border border-rose-200'
                               : 'bg-sky-50 text-sky-700 border border-sky-200'
                           }`}
                         >
-                          {log.type === 'CLOCK_IN'
+                          {log.type === 'SOS_ALERT'
+                            ? 'SOS Alert'
+                            : log.type === 'CLOCK_IN'
                             ? 'Clock In'
                             : log.type === 'CLOCK_IN_ATTEMPT'
                             ? 'Blocked Clock-In'
@@ -456,7 +499,11 @@ export default function AdminDashboard() {
                         <span className="text-[10px] text-slate-400">/ {log.postRadius || 35}m</span>
                       </td>
                       <td className="py-3 px-3">
-                        {isFaceMismatch ? (
+                        {isSos ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-600 text-white">
+                            SOS_EMERGENCY
+                          </span>
+                        ) : isFaceMismatch ? (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
                             FACE_MISMATCH (Blocked)
                           </span>

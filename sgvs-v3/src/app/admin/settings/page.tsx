@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Settings, Save, Send, ShieldCheck, CheckCircle2, BellRing, Smartphone } from 'lucide-react';
+import { Settings, Save, ShieldCheck, BellRing, PhoneCall } from 'lucide-react';
 
 export default function SettingsPage() {
   const [settings, setSettings] = useState<Record<string, string>>({
+    sos_phone_number: '0123456789',
     telegram_bot_token: '',
     telegram_chat_id: '',
     grace_period_mins: '15',
@@ -85,6 +86,35 @@ export default function SettingsPage() {
       )}
 
       <form onSubmit={handleSave} className="space-y-6 text-xs">
+        {/* SOS Emergency Help Center */}
+        <div className="p-5 sm:p-6 rounded-3xl bg-white border border-rose-200 shadow-xs space-y-4">
+          <div className="flex items-center gap-2.5 pb-3 border-b border-rose-100">
+            <div className="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+              <PhoneCall className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">SOS Emergency Help Center</h2>
+              <p className="text-[11px] text-slate-500">
+                Phone number dialed automatically when a guard presses the red SOS button in the Guard App.
+              </p>
+            </div>
+          </div>
+
+          <div className="max-w-md">
+            <label className="block font-bold text-slate-700 mb-1">Help Center Emergency Number</label>
+            <input
+              type="tel"
+              value={settings.sos_phone_number || ''}
+              onChange={(e) => handleChange('sos_phone_number', e.target.value)}
+              placeholder="0123456789"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-slate-900 font-mono font-bold text-sm focus:bg-white focus:border-rose-500 outline-none"
+            />
+            <span className="text-[10px] text-slate-400 mt-1 block">
+              Default: 0123456789. Pressing SOS dials this number and immediately alerts Admin with the guard&apos;s live GPS pin.
+            </span>
+          </div>
+        </div>
+
         {/* Telegram Alerts */}
         <div className="p-5 sm:p-6 rounded-3xl bg-white border border-slate-200 shadow-xs space-y-4">
           <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">

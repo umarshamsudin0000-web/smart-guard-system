@@ -24,6 +24,7 @@ import {
 import OfflineBanner from '@/components/OfflineBanner';
 import CameraCapture from '@/components/CameraCapture';
 import GuardLanguageSwitcher from '@/components/GuardLanguageSwitcher';
+import GuardSosButton from '@/components/GuardSosButton';
 import { calculateDistance } from '@/lib/geofence';
 import { saveToOfflineQueue } from '@/lib/offline-sync';
 import {
@@ -1004,6 +1005,19 @@ export default function GuardCheckin() {
             )}
           </button>
         </div>
+
+        {/* SOS EMERGENCY HELP CENTER BUTTON */}
+        <GuardSosButton
+          guardId={guard.id}
+          postId={guard.activePostId}
+          latitude={currentLat}
+          longitude={currentLng}
+          accuracy={accuracy}
+          fallbackLat={guard.postLat}
+          fallbackLng={guard.postLng}
+          source="Guard Check-In"
+          onDispatched={(msg) => setFeedbackMsg({ type: 'error', text: msg })}
+        />
       </main>
 
       {/* Footer Info */}

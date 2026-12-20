@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import CameraCapture from '@/components/CameraCapture';
 import GuardLanguageSwitcher from '@/components/GuardLanguageSwitcher';
+import GuardSosButton from '@/components/GuardSosButton';
 import { calculateDistance } from '@/lib/geofence';
 import { useGuardLanguage } from '@/lib/guard-i18n';
 
@@ -332,6 +333,19 @@ export default function GuardPatrolScreen() {
           </button>
 
           <div className="flex items-center gap-2">
+            {guard && (
+              <GuardSosButton
+                guardId={guard.id}
+                postId={guard.activePostId}
+                latitude={currentLat}
+                longitude={currentLng}
+                fallbackLat={guard.postLat}
+                fallbackLng={guard.postLng}
+                source="Active Patrol Tour"
+                compact
+                onDispatched={(msg) => setFeedback({ type: 'error', text: msg })}
+              />
+            )}
             <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-mono text-xs font-bold border border-slate-200">
               <Clock className="w-3.5 h-3.5 text-sky-600" />
               <span>{formatTimer(elapsedSeconds)}</span>

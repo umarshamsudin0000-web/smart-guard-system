@@ -113,3 +113,31 @@ export function cancelAndroidApkShiftReminders(): void {
     // Ignore
   }
 }
+
+/**
+ * Opens the phone dialer for an SOS Help Center phone number.
+ * Inside the Android APK WebView, delegates to native Android ACTION_DIAL via SGVSAndroidBridge;
+ * in mobile/desktop browsers, opens the standard tel: URI.
+ */
+export function dialEmergencyPhone(phoneNumber: string): void {
+  const sanitized = phoneNumber.replace(/[^0-9+*#]/g, '');
+  if (!sanitized) return;
+
+  if (isRunningInsideAndroidApk()) {
+    try {
+      window.SGVSAndroidBridge!.postMessage(
+        JSON.stringify({
+          action: 'dialNumber',
+          phone: sanitized,
+        })
+      );
+      return;
+    } catch {
+      // Fallback to tel: link below
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+    window.location.href = `tel:${sanitized}`;
+  }
+}

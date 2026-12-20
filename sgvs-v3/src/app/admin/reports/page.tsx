@@ -183,14 +183,18 @@ export default function ReportsPage() {
                       <td className="py-2.5 px-3">
                         <span
                           className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
-                            log.type === 'CLOCK_IN'
+                            log.type === 'SOS_ALERT'
+                              ? 'bg-red-600 text-white border border-red-700'
+                              : log.type === 'CLOCK_IN'
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                               : log.type === 'CLOCK_IN_ATTEMPT' || log.type === 'CLOCK_OUT_ATTEMPT'
                               ? 'bg-rose-50 text-rose-700 border border-rose-200'
                               : 'bg-sky-50 text-sky-700 border border-sky-200'
                           }`}
                         >
-                          {log.type === 'CLOCK_IN'
+                          {log.type === 'SOS_ALERT'
+                            ? 'SOS Alert'
+                            : log.type === 'CLOCK_IN'
                             ? 'Clock In'
                             : log.type === 'CLOCK_IN_ATTEMPT'
                             ? 'Blocked Clock-In'

@@ -46,10 +46,13 @@ export function generateAttendanceExcel(
     if (item.status === 'LATE_OUT') statusLabel = 'LATE_OUT';
     if (item.status === 'AUTO_OUT') statusLabel = 'AUTO_OUT';
     if (item.status === 'FACE_MISMATCH') statusLabel = 'FACE_MISMATCH';
+    if (item.status === 'SOS_EMERGENCY') statusLabel = 'SOS_EMERGENCY';
     if (item.status === 'FLAGGED_OUT_OF_BOUNDS') statusLabel = 'FLAGGED_OUT_OF_BOUNDS';
 
     let typeLabel =
-      item.type === 'CLOCK_IN'
+      item.type === 'SOS_ALERT'
+        ? 'SOS EMERGENCY ALERT'
+        : item.type === 'CLOCK_IN'
         ? 'SHIFT CLOCK-IN'
         : item.type === 'CLOCK_IN_ATTEMPT'
         ? 'BLOCKED CLOCK-IN ATTEMPT'

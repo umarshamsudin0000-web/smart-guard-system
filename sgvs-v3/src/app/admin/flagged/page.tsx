@@ -17,7 +17,7 @@ export default function FlaggedInquiriesPage() {
     setLoading(true);
     try {
       const [res, resGuards] = await Promise.all([
-        fetch('/api/attendance?status=FLAGGED_OUT_OF_BOUNDS,EARLY_OUT,FACE_MISMATCH&limit=50'),
+        fetch('/api/attendance?status=FLAGGED_OUT_OF_BOUNDS,EARLY_OUT,FACE_MISMATCH,SOS_EMERGENCY&limit=50'),
         fetch('/api/guards'),
       ]);
       const [data, dataGuards] = await Promise.all([res.json(), resGuards.json()]);
@@ -86,7 +86,7 @@ export default function FlaggedInquiriesPage() {
             Integrity & Flagged Incident Inquiries
           </h1>
           <p className="text-xs sm:text-sm text-slate-500">
-            Audit blocked out-of-bounds clock-ins, face mismatch alerts (FACE_MISMATCH), early clock-outs (EARLY_OUT), and mock GPS attempts.
+            Audit SOS emergency alerts, face mismatch blocks (FACE_MISMATCH), out-of-bounds clock-ins, and early clock-outs (EARLY_OUT).
           </p>
         </div>
 
@@ -143,7 +143,9 @@ export default function FlaggedInquiriesPage() {
                       <div className="flex items-center justify-between text-[11px]">
                         <span className="text-slate-600 truncate max-w-[140px]">{log.postName}</span>
                         <span className="text-rose-600 font-bold font-mono">
-                          {log.status === 'FACE_MISMATCH'
+                          {log.status === 'SOS_EMERGENCY'
+                            ? '🆘 SOS'
+                            : log.status === 'FACE_MISMATCH'
                             ? 'FACE_MISMATCH'
                             : log.status === 'EARLY_OUT'
                             ? 'EARLY_OUT'
@@ -152,7 +154,9 @@ export default function FlaggedInquiriesPage() {
                       </div>
                       <div className="flex items-center justify-between mt-1.5">
                         <span className="text-[10px] font-semibold text-rose-700">
-                          {log.status === 'FACE_MISMATCH'
+                          {log.status === 'SOS_EMERGENCY'
+                            ? 'SOS Emergency Alert'
+                            : log.status === 'FACE_MISMATCH'
                             ? 'Blocked Face Mismatch'
                             : log.type === 'CLOCK_IN_ATTEMPT'
                             ? 'Blocked Clock-In Attempt'
@@ -194,8 +198,16 @@ export default function FlaggedInquiriesPage() {
                   </h3>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                    {selectedLog.status === 'FACE_MISMATCH'
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+                      selectedLog.status === 'SOS_EMERGENCY'
+                        ? 'bg-red-600 text-white'
+                        : 'bg-rose-50 text-rose-700 border border-rose-200'
+                    }`}
+                  >
+                    {selectedLog.status === 'SOS_EMERGENCY'
+                      ? '🆘 SOS EMERGENCY ALERT'
+                      : selectedLog.status === 'FACE_MISMATCH'
                       ? 'FACE_MISMATCH (Blocked Selfie)'
                       : selectedLog.status === 'EARLY_OUT' || selectedLog.type === 'CLOCK_OUT_ATTEMPT'
                       ? 'EARLY_OUT (Blocked Early Clock-Out)'
@@ -265,7 +277,9 @@ export default function FlaggedInquiriesPage() {
                         <div className="text-center px-4">
                           <ShieldAlert className="w-7 h-7 text-rose-400 mx-auto mb-1.5" />
                           <span className="text-xs text-slate-300 font-semibold block">
-                            {selectedLog.type === 'CLOCK_IN_ATTEMPT'
+                            {selectedLog.status === 'SOS_EMERGENCY'
+                              ? 'Emergency SOS dispatched with live GPS pin'
+                              : selectedLog.type === 'CLOCK_IN_ATTEMPT'
                               ? 'Clock-in blocked before selfie capture'
                               : selectedLog.type === 'CLOCK_OUT_ATTEMPT' || selectedLog.status === 'EARLY_OUT'
                               ? 'Early clock-out blocked before selfie capture'
@@ -301,6 +315,15 @@ export default function FlaggedInquiriesPage() {
                       height="200px"
                       zoom={17}
                     />
+                    <a
+                      href={`https://maps.google.com/?q=${selectedLog.latitude},${selectedLog.longitude}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-bold text-sky-600 hover:text-sky-700 underline underline-offset-2"
+                    >
+                      <MapPin className="w-3.5 h-3.5" />
+                      Open Guard GPS Location in Google Maps →
+                    </a>
                   </div>
 
                   {/* Resolution Input */}

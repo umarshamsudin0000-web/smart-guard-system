@@ -11,6 +11,7 @@ export interface QueuedAttendanceLog {
   longitude: number;
   accuracy: number;
   selfieBase64: string;
+  liveFaceDescriptor?: number[] | null;
   clientTimestamp: string;
   isMockLocation?: number;
 }

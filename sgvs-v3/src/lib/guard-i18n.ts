@@ -174,8 +174,14 @@ const translations = {
     cameraBtnConfirm: 'Confirm & Submit',
     cameraBtnTakePhoto: 'Take Verification Photo',
     cameraBtnWatermarking: 'Watermarking...',
+    cameraBtnVerifyingFace: 'Detecting Face...',
+    cameraFaceDetectedBadge: '✓ Face Detected — Ready to Verify',
+    cameraErrNoFace: 'No clear face detected. Please align your face inside the circle with good lighting and try again.',
     cameraErrUnsupported: 'Camera API is not supported on this browser.',
     cameraErrPermission: 'Please allow camera permissions in your device/browser settings.',
+    badgeFaceMismatch: 'ADMIN ALERTED • FACE MISMATCH',
+    titleFaceMismatch: 'Face Verification Failed',
+    msgFaceMismatch: 'Your selfie does not match the registered photo for {name} (match: {score}%). Clock-in is blocked and Admin has been alerted.',
 
     // Offline Banner
     offlineModeActive: 'Offline Mode Active',
@@ -347,8 +353,14 @@ const translations = {
     cameraBtnConfirm: 'Sahkan & Hantar',
     cameraBtnTakePhoto: 'Ambil Foto Pengesahan',
     cameraBtnWatermarking: 'Memproses Foto...',
+    cameraBtnVerifyingFace: 'Mengesan Wajah...',
+    cameraFaceDetectedBadge: '✓ Wajah Dikesan — Sedia Disahkan',
+    cameraErrNoFace: 'Tiada wajah jelas dikesan. Sila pastikan wajah anda berada di dalam bulatan dengan pencahayaan baik dan cuba lagi.',
     cameraErrUnsupported: 'Kamera tidak disokong pada pelayar ini.',
     cameraErrPermission: 'Sila benarkan kebenaran kamera pada tetapan telefon/pelayar anda.',
+    badgeFaceMismatch: 'ADMIN DIMAKLUMKAN • WAJAH TIDAK SEPADAN',
+    titleFaceMismatch: 'Pengesahan Wajah Gagal',
+    msgFaceMismatch: 'Swafoto anda tidak sepadan dengan foto berdaftar bagi {name} (padanan: {score}%). Tindakan disekat dan Admin telah dimaklumkan.',
 
     // Offline Banner
     offlineModeActive: 'Mod Luar Talian Aktif',
@@ -520,8 +532,14 @@ const translations = {
     cameraBtnConfirm: 'पक्का गरी पठाउनुहोस्',
     cameraBtnTakePhoto: 'प्रमाण फोटो खिच्नुहोस्',
     cameraBtnWatermarking: 'प्रशोधन हुँदैछ...',
+    cameraBtnVerifyingFace: 'अनुहार जाँच हुँदैछ...',
+    cameraFaceDetectedBadge: '✓ अनुहार पहिचान भयो — पठाउन तयार',
+    cameraErrNoFace: 'स्पष्ट अनुहार फेला परेन। कृपया उज्यालोमा अनुहार घेरा भित्र राखी फेरि प्रयास गर्नुहोस्।',
     cameraErrUnsupported: 'यो ब्राउजरमा क्यामेरा उपलब्ध छैन।',
     cameraErrPermission: 'कृपया फोन/ब्राउजर सेटिङमा क्यामेरा अनुमति दिनुहोस्।',
+    badgeFaceMismatch: 'एडमिनलाई खबर • अनुहार मिलेन',
+    titleFaceMismatch: 'अनुहार प्रमाणीकरण असफल',
+    msgFaceMismatch: 'तपाईंको सेल्फी {name} को दर्ता गरिएको फोटोसँग मिलेन (मिलान: {score}%)। कार्य रोकियो र एडमिनलाई खबर पठाइएको छ।',
 
     // Offline Banner
     offlineModeActive: 'अफलाइन मोड सक्रिय',

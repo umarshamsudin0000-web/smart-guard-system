@@ -6,6 +6,7 @@ import LeafletMap from '@/components/LeafletMap';
 
 export default function FlaggedInquiriesPage() {
   const [flaggedLogs, setFlaggedLogs] = useState<any[]>([]);
+  const [guardPhotoMap, setGuardPhotoMap] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [selectedLog, setSelectedLog] = useState<any | null>(null);
   const [reviewNotes, setReviewNotes] = useState('');
@@ -15,8 +16,18 @@ export default function FlaggedInquiriesPage() {
   const fetchFlagged = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/attendance?status=FLAGGED_OUT_OF_BOUNDS,EARLY_OUT&limit=50');
-      const data = await res.json();
+      const [res, resGuards] = await Promise.all([
+        fetch('/api/attendance?status=FLAGGED_OUT_OF_BOUNDS,EARLY_OUT,FACE_MISMATCH&limit=50'),
+        fetch('/api/guards'),
+      ]);
+      const [data, dataGuards] = await Promise.all([res.json(), resGuards.json()]);
+      if (dataGuards.success && Array.isArray(dataGuards.guards)) {
+        const photoMap: Record<string, string> = {};
+        dataGuards.guards.forEach((g: any) => {
+          if (g.facePhotoBase64) photoMap[g.id.toUpperCase()] = g.facePhotoBase64;
+        });
+        setGuardPhotoMap(photoMap);
+      }
       if (data.success) {
         setFlaggedLogs(data.logs);
         if (data.logs.length > 0 && !selectedLog) {
@@ -75,7 +86,7 @@ export default function FlaggedInquiriesPage() {
             Integrity & Flagged Incident Inquiries
           </h1>
           <p className="text-xs sm:text-sm text-slate-500">
-            Audit blocked out-of-bounds clock-in attempts, early clock-out (EARLY_OUT) attempts, and mock GPS alerts.
+            Audit blocked out-of-bounds clock-ins, face mismatch alerts (FACE_MISMATCH), early clock-outs (EARLY_OUT), and mock GPS attempts.
           </p>
         </div>
 
@@ -132,12 +143,18 @@ export default function FlaggedInquiriesPage() {
                       <div className="flex items-center justify-between text-[11px]">
                         <span className="text-slate-600 truncate max-w-[140px]">{log.postName}</span>
                         <span className="text-rose-600 font-bold font-mono">
-                          {log.status === 'EARLY_OUT' ? 'EARLY_OUT' : `${Math.round(log.distanceFromCenter)}m away`}
+                          {log.status === 'FACE_MISMATCH'
+                            ? 'FACE_MISMATCH'
+                            : log.status === 'EARLY_OUT'
+                            ? 'EARLY_OUT'
+                            : `${Math.round(log.distanceFromCenter)}m away`}
                         </span>
                       </div>
                       <div className="flex items-center justify-between mt-1.5">
                         <span className="text-[10px] font-semibold text-rose-700">
-                          {log.type === 'CLOCK_IN_ATTEMPT'
+                          {log.status === 'FACE_MISMATCH'
+                            ? 'Blocked Face Mismatch'
+                            : log.type === 'CLOCK_IN_ATTEMPT'
                             ? 'Blocked Clock-In Attempt'
                             : log.type === 'CLOCK_OUT_ATTEMPT' || log.status === 'EARLY_OUT'
                             ? 'Blocked Early Clock-Out'
@@ -178,7 +195,9 @@ export default function FlaggedInquiriesPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                    {selectedLog.status === 'EARLY_OUT' || selectedLog.type === 'CLOCK_OUT_ATTEMPT'
+                    {selectedLog.status === 'FACE_MISMATCH'
+                      ? 'FACE_MISMATCH (Blocked Selfie)'
+                      : selectedLog.status === 'EARLY_OUT' || selectedLog.type === 'CLOCK_OUT_ATTEMPT'
                       ? 'EARLY_OUT (Blocked Early Clock-Out)'
                       : selectedLog.type === 'CLOCK_IN_ATTEMPT'
                       ? `Blocked Out-of-Bounds Clock-In (${Math.round(selectedLog.distanceFromCenter)}m)`
@@ -203,26 +222,59 @@ export default function FlaggedInquiriesPage() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Photo & Metadata */}
                 <div className="space-y-3">
-                  <div className="aspect-[4/3] bg-black rounded-2xl overflow-hidden border border-slate-200 flex items-center justify-center">
-                    {selectedLog.selfieBase64 ? (
-                      <img
-                        src={selectedLog.selfieBase64}
-                        alt="Security proof"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div className="text-center px-4">
-                        <ShieldAlert className="w-7 h-7 text-rose-400 mx-auto mb-1.5" />
-                        <span className="text-xs text-slate-300 font-semibold block">
-                          {selectedLog.type === 'CLOCK_IN_ATTEMPT'
-                            ? 'Clock-in blocked before selfie capture'
-                            : selectedLog.type === 'CLOCK_OUT_ATTEMPT' || selectedLog.status === 'EARLY_OUT'
-                            ? 'Early clock-out blocked before selfie capture'
-                            : 'No photo captured'}
+                  {selectedLog.status === 'FACE_MISMATCH' && guardPhotoMap[selectedLog.guardId?.toUpperCase()] ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-bold text-emerald-700 uppercase block text-center">
+                          Registered Photo
                         </span>
+                        <div className="aspect-[3/4] bg-black rounded-2xl overflow-hidden border-2 border-emerald-200">
+                          <img
+                            src={guardPhotoMap[selectedLog.guardId.toUpperCase()]}
+                            alt="Registered officer"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
                       </div>
-                    )}
-                  </div>
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-bold text-rose-700 uppercase block text-center">
+                          Rejected Selfie
+                        </span>
+                        <div className="aspect-[3/4] bg-black rounded-2xl overflow-hidden border-2 border-rose-300 flex items-center justify-center">
+                          {selectedLog.selfieBase64 ? (
+                            <img
+                              src={selectedLog.selfieBase64}
+                              alt="Rejected selfie"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <span className="text-[10px] text-slate-400 px-2 text-center">No selfie</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="aspect-[4/3] bg-black rounded-2xl overflow-hidden border border-slate-200 flex items-center justify-center">
+                      {selectedLog.selfieBase64 ? (
+                        <img
+                          src={selectedLog.selfieBase64}
+                          alt="Security proof"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="text-center px-4">
+                          <ShieldAlert className="w-7 h-7 text-rose-400 mx-auto mb-1.5" />
+                          <span className="text-xs text-slate-300 font-semibold block">
+                            {selectedLog.type === 'CLOCK_IN_ATTEMPT'
+                              ? 'Clock-in blocked before selfie capture'
+                              : selectedLog.type === 'CLOCK_OUT_ATTEMPT' || selectedLog.status === 'EARLY_OUT'
+                              ? 'Early clock-out blocked before selfie capture'
+                              : 'No photo captured'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1 text-slate-600">
                     <p><b>Target Post:</b> {selectedLog.postName} (Radius: {selectedLog.postRadius || 35}m)</p>

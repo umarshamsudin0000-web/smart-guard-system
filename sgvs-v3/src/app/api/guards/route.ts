@@ -1,5 +1,12 @@
 import { NextResponse } from 'next/server';
-import { getGuards, saveGuard, processAutoClockOuts } from '@/lib/data-service';
+import {
+  getGuards,
+  saveGuard,
+  processAutoClockOuts,
+  saveGuardFaceProfile,
+  deleteGuardFaceProfile,
+} from '@/lib/data-service';
+import { isValidFaceDescriptor } from '@/lib/face-match';
 
 export async function GET() {
   try {
@@ -15,14 +22,28 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { id, name, phone, pin, activePostId, shiftStart, shiftEnd, status } = body;
+    const {
+      id,
+      name,
+      phone,
+      pin,
+      activePostId,
+      shiftStart,
+      shiftEnd,
+      status,
+      facePhotoBase64,
+      faceDescriptor,
+      removeFaceProfile,
+    } = body;
 
     if (!id || !name || !pin) {
       return NextResponse.json({ success: false, message: 'ID, Name, and PIN are required.' }, { status: 400 });
     }
 
+    const normalizedId = id.toUpperCase().trim();
+
     await saveGuard({
-      id: id.toUpperCase(),
+      id: normalizedId,
       name: name.trim(),
       phone: phone?.trim(),
       pin: pin.trim(),
@@ -31,6 +52,12 @@ export async function POST(req: Request) {
       shiftEnd: shiftEnd || '20:00',
       status: status || 'ACTIVE',
     });
+
+    if (removeFaceProfile) {
+      await deleteGuardFaceProfile(normalizedId);
+    } else if (facePhotoBase64 && isValidFaceDescriptor(faceDescriptor)) {
+      await saveGuardFaceProfile(normalizedId, facePhotoBase64, faceDescriptor);
+    }
 
     return NextResponse.json({ success: true, message: 'Guard profile saved successfully.' });
   } catch (error: any) {

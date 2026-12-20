@@ -3,7 +3,13 @@ import { getSettingsMap, saveSettingsMap } from '@/lib/data-service';
 
 export async function GET() {
   try {
-    const settings = await getSettingsMap();
+    const allSettings = await getSettingsMap();
+    const settings: Record<string, string> = {};
+    Object.entries(allSettings).forEach(([k, v]) => {
+      if (!k.startsWith('guard_face:')) {
+        settings[k] = v;
+      }
+    });
     return NextResponse.json({ success: true, settings });
   } catch (error: any) {
     console.error('Error fetching settings:', error);

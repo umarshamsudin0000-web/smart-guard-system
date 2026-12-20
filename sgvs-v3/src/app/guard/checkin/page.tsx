@@ -370,7 +370,10 @@ export default function GuardCheckin() {
     setIsCameraOpen(true);
   };
 
-  const handleSubmitAttendance = async (watermarkedPhotoBase64: string) => {
+  const handleSubmitAttendance = async (
+    watermarkedPhotoBase64: string,
+    liveFaceDescriptor?: number[] | null
+  ) => {
     if (!guard) return;
 
     setIsCameraOpen(false);
@@ -389,6 +392,7 @@ export default function GuardCheckin() {
       longitude: lngToSubmit,
       accuracy: accuracy,
       selfieBase64: watermarkedPhotoBase64,
+      liveFaceDescriptor: liveFaceDescriptor || null,
       isMockLocation: 0,
       clientTimestamp: new Date().toISOString(),
     };
@@ -440,11 +444,17 @@ export default function GuardCheckin() {
         const isDanger =
           data.reason === 'OUT_OF_BOUNDS' ||
           data.reason === 'MOCK_LOCATION' ||
-          data.reason === 'EARLY_OUT';
+          data.reason === 'EARLY_OUT' ||
+          data.reason === 'FACE_MISMATCH';
 
         const shiftStr = `${guard.shiftStart} - ${guard.shiftEnd}`;
         let translatedMsg = data.message || t('titleActionBlocked');
-        if (data.reason === 'OUT_OF_BOUNDS') {
+        if (data.reason === 'FACE_MISMATCH') {
+          translatedMsg = t('msgFaceMismatch', {
+            name: guard.name,
+            score: data.similarityPct ?? 0,
+          });
+        } else if (data.reason === 'OUT_OF_BOUNDS') {
           translatedMsg = t('msgOutOfBounds', {
             post: guard.postName,
             radius: data.radius ?? guard.postRadius,
@@ -468,7 +478,9 @@ export default function GuardCheckin() {
 
         setPopupAlert({
           badge:
-            data.reason === 'EARLY_OUT'
+            data.reason === 'FACE_MISMATCH'
+              ? t('badgeFaceMismatch')
+              : data.reason === 'EARLY_OUT'
               ? t('badgeEarlyOut')
               : data.reason === 'OUT_OF_BOUNDS' || data.reason === 'MOCK_LOCATION'
               ? t('badgeAdminAlerted')
@@ -476,7 +488,9 @@ export default function GuardCheckin() {
               ? t('badgeOutsideShift')
               : t('badgeActionBlocked'),
           title:
-            data.reason === 'EARLY_OUT'
+            data.reason === 'FACE_MISMATCH'
+              ? t('titleFaceMismatch')
+              : data.reason === 'EARLY_OUT'
               ? t('titleEarlyOut')
               : data.reason === 'OUT_OF_BOUNDS'
               ? t('titleOutOfBounds')
@@ -930,6 +944,7 @@ export default function GuardCheckin() {
         <CameraCapture
           title={actionType === 'CLOCK_IN' ? t('cameraTitleClockIn') : t('cameraTitleClockOut')}
           initialFacingMode="user"
+          requireFaceDetection={true}
           watermarkData={{
             guardName: guard.name,
             guardId: guard.id,

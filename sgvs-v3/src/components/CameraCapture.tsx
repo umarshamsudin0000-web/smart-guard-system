@@ -4,13 +4,15 @@ import React, { useRef, useState, useEffect } from 'react';
 import { Camera, RefreshCw, CheckCircle, AlertCircle, SwitchCamera, X } from 'lucide-react';
 import { processAndWatermarkImage, WatermarkData } from '@/lib/watermark';
 import { useGuardLanguage } from '@/lib/guard-i18n';
+import { extractFaceDescriptor, loadFaceModels } from '@/lib/face-browser';
 
 interface CameraCaptureProps {
   watermarkData: WatermarkData;
   initialFacingMode?: 'user' | 'environment';
-  onCaptured: (watermarkedBase64: string) => void;
+  onCaptured: (watermarkedBase64: string, faceDescriptor?: number[] | null) => void;
   onCancel?: () => void;
   title?: string;
+  requireFaceDetection?: boolean;
 }
 
 export default function CameraCapture({
@@ -19,6 +21,7 @@ export default function CameraCapture({
   onCaptured,
   onCancel,
   title = 'Security Verification Camera',
+  requireFaceDetection = false,
 }: CameraCaptureProps) {
   const { t } = useGuardLanguage();
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -26,8 +29,17 @@ export default function CameraCapture({
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>(initialFacingMode);
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isVerifyingFace, setIsVerifyingFace] = useState(false);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [capturedDescriptor, setCapturedDescriptor] = useState<number[] | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Preload face recognition models when opening a selfie verification camera
+  useEffect(() => {
+    if (requireFaceDetection) {
+      loadFaceModels().catch((err) => console.warn('Face model preload warning:', err));
+    }
+  }, [requireFaceDetection]);
 
   useEffect(() => {
     let activeStream: MediaStream | null = null;
@@ -73,11 +85,31 @@ export default function CameraCapture({
   const handleCapture = async () => {
     if (!videoRef.current) return;
     setIsProcessing(true);
+    setErrorMsg(null);
+    setCapturedDescriptor(null);
+
     try {
+      let descriptor: number[] | null = null;
+
+      if (requireFaceDetection) {
+        setIsVerifyingFace(true);
+        const faceResult = await extractFaceDescriptor(videoRef.current);
+        setIsVerifyingFace(false);
+
+        if (!faceResult.detected || !faceResult.descriptor) {
+          setErrorMsg(t('cameraErrNoFace'));
+          setIsProcessing(false);
+          return;
+        }
+        descriptor = faceResult.descriptor;
+      }
+
       const watermarked = await processAndWatermarkImage(videoRef.current, watermarkData);
+      setCapturedDescriptor(descriptor);
       setPreviewImage(watermarked);
     } catch (err: any) {
-      console.error('Error watermarking image:', err);
+      console.error('Error capturing/verifying image:', err);
+      setIsVerifyingFace(false);
       setErrorMsg('Failed to process image: ' + err.message);
     } finally {
       setIsProcessing(false);
@@ -86,6 +118,7 @@ export default function CameraCapture({
 
   const handleRetake = () => {
     setPreviewImage(null);
+    setCapturedDescriptor(null);
     setErrorMsg(null);
   };
 
@@ -94,7 +127,7 @@ export default function CameraCapture({
       if (stream) {
         stream.getTracks().forEach((track) => track.stop());
       }
-      onCaptured(previewImage);
+      onCaptured(previewImage, capturedDescriptor);
     }
   };
 
@@ -132,7 +165,16 @@ export default function CameraCapture({
         {/* Video or Preview Area */}
         <div className="relative bg-black aspect-[3/4] flex items-center justify-center overflow-hidden">
           {previewImage ? (
-            <img src={previewImage} alt="Captured verification" className="w-full h-full object-cover" />
+            <>
+              <img src={previewImage} alt="Captured verification" className="w-full h-full object-cover" />
+              {requireFaceDetection && capturedDescriptor && (
+                <div className="absolute top-3 left-3 right-3 flex justify-center">
+                  <span className="px-3 py-1 rounded-full bg-emerald-600/95 text-white text-[11px] font-bold shadow-md backdrop-blur-sm">
+                    {t('cameraFaceDetectedBadge')}
+                  </span>
+                </div>
+              )}
+            </>
           ) : (
             <>
               <video
@@ -204,7 +246,11 @@ export default function CameraCapture({
                 className="w-full py-3.5 rounded-2xl bg-sky-600 hover:bg-sky-700 active:scale-95 text-white font-bold text-sm shadow-md transition flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 <Camera className="w-4 h-4" />
-                {isProcessing ? t('cameraBtnWatermarking') : t('cameraBtnTakePhoto')}
+                {isVerifyingFace
+                  ? t('cameraBtnVerifyingFace')
+                  : isProcessing
+                  ? t('cameraBtnWatermarking')
+                  : t('cameraBtnTakePhoto')}
               </button>
             </div>
           )}

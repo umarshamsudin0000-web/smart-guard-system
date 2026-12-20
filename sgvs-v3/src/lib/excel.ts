@@ -45,6 +45,7 @@ export function generateAttendanceExcel(
     if (item.status === 'EARLY_OUT') statusLabel = 'EARLY_OUT';
     if (item.status === 'LATE_OUT') statusLabel = 'LATE_OUT';
     if (item.status === 'AUTO_OUT') statusLabel = 'AUTO_OUT';
+    if (item.status === 'FACE_MISMATCH') statusLabel = 'FACE_MISMATCH';
     if (item.status === 'FLAGGED_OUT_OF_BOUNDS') statusLabel = 'FLAGGED_OUT_OF_BOUNDS';
 
     let typeLabel =
@@ -53,7 +54,7 @@ export function generateAttendanceExcel(
         : item.type === 'CLOCK_IN_ATTEMPT'
         ? 'BLOCKED CLOCK-IN ATTEMPT'
         : item.type === 'CLOCK_OUT_ATTEMPT'
-        ? 'BLOCKED EARLY CLOCK-OUT ATTEMPT'
+        ? 'BLOCKED CLOCK-OUT ATTEMPT'
         : 'SHIFT CLOCK-OUT';
     let geofenceLabel = item.isWithinGeofence === 1 ? 'Within Post Perimeter' : 'Outside Perimeter';
     let modeLabel = item.isOfflineSync === 1 ? 'Offline Synced' : 'Live Real-time';

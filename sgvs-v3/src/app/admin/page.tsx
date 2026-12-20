@@ -80,13 +80,16 @@ export default function AdminDashboard() {
   const activeGuardsCount = guards.filter((g) => g.lastAction === 'CLOCK_IN').length;
   const pendingFlaggedAlerts = logs.filter(
     (l) =>
-      (l.status === 'FLAGGED_OUT_OF_BOUNDS' || l.status === 'EARLY_OUT') &&
+      (l.status === 'FLAGGED_OUT_OF_BOUNDS' ||
+        l.status === 'EARLY_OUT' ||
+        l.status === 'FACE_MISMATCH') &&
       l.reviewStatus === 'PENDING'
   );
   const flaggedCount = logs.filter(
     (l) =>
       l.status === 'FLAGGED_OUT_OF_BOUNDS' ||
       l.status === 'EARLY_OUT' ||
+      l.status === 'FACE_MISMATCH' ||
       l.type === 'CLOCK_IN_ATTEMPT' ||
       l.type === 'CLOCK_OUT_ATTEMPT'
   ).length;
@@ -125,12 +128,19 @@ export default function AdminDashboard() {
             </div>
             <div>
               <h3 className="text-xs font-extrabold text-rose-900 uppercase tracking-wider">
-                {pendingFlaggedAlerts[0].status === 'EARLY_OUT'
+                {pendingFlaggedAlerts[0].status === 'FACE_MISMATCH'
+                  ? `Face Mismatch Alert (${pendingFlaggedAlerts.length} Pending)`
+                  : pendingFlaggedAlerts[0].status === 'EARLY_OUT'
                   ? `Early Clock-Out Alert (${pendingFlaggedAlerts.length} Pending)`
                   : `Out-of-Bounds Clock-In Alert (${pendingFlaggedAlerts.length} Pending)`}
               </h3>
               <p className="text-xs text-rose-800 mt-0.5">
-                {pendingFlaggedAlerts[0].status === 'EARLY_OUT' ? (
+                {pendingFlaggedAlerts[0].status === 'FACE_MISMATCH' ? (
+                  <>
+                    Selfie face verification failed for <b>{pendingFlaggedAlerts[0].guardName}</b> at{' '}
+                    <b>{pendingFlaggedAlerts[0].postName}</b> (blocked as <b>FACE_MISMATCH</b>).
+                  </>
+                ) : pendingFlaggedAlerts[0].status === 'EARLY_OUT' ? (
                   <>
                     <b>{pendingFlaggedAlerts[0].guardName}</b> tried to clock out early at{' '}
                     <b>{pendingFlaggedAlerts[0].postName}</b> (flagged as <b>EARLY_OUT</b>).
@@ -399,8 +409,9 @@ export default function AdminDashboard() {
                 </tr>
               ) : (
                 logs.slice(0, 10).map((log) => {
-                  const isOutOfBounds = log.status === 'FLAGGED_OUT_OF_BOUNDS' || log.type === 'CLOCK_IN_ATTEMPT';
-                  const isEarlyOut = log.status === 'EARLY_OUT' || log.type === 'CLOCK_OUT_ATTEMPT';
+                  const isFaceMismatch = log.status === 'FACE_MISMATCH';
+                  const isOutOfBounds = log.status === 'FLAGGED_OUT_OF_BOUNDS';
+                  const isEarlyOut = log.status === 'EARLY_OUT';
                   const dateObj = new Date(log.timestamp);
                   const timeFormatted = dateObj.toLocaleTimeString('en-GB', {
                     hour: '2-digit',
@@ -445,7 +456,11 @@ export default function AdminDashboard() {
                         <span className="text-[10px] text-slate-400">/ {log.postRadius || 35}m</span>
                       </td>
                       <td className="py-3 px-3">
-                        {isEarlyOut ? (
+                        {isFaceMismatch ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                            FACE_MISMATCH (Blocked)
+                          </span>
+                        ) : isEarlyOut ? (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
                             EARLY_OUT (Flagged)
                           </span>

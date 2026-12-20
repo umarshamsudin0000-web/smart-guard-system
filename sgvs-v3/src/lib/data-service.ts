@@ -118,7 +118,88 @@ export async function deleteGuardPost(id: string) {
 // GUARDS ROSTER
 // ==============================================================================
 
+export interface GuardFaceProfile {
+  photoBase64: string;
+  descriptor: number[];
+  updatedAt: string;
+}
+
+const FACE_PROFILE_KEY_PREFIX = 'guard_face:';
+
+export async function getGuardFaceProfilesMap(): Promise<Record<string, GuardFaceProfile>> {
+  const settings = await getSettingsMap();
+  const result: Record<string, GuardFaceProfile> = {};
+
+  Object.entries(settings).forEach(([key, val]) => {
+    if (key.startsWith(FACE_PROFILE_KEY_PREFIX)) {
+      const guardId = key.slice(FACE_PROFILE_KEY_PREFIX.length).toUpperCase();
+      try {
+        const parsed = JSON.parse(val);
+        if (parsed && Array.isArray(parsed.descriptor) && parsed.descriptor.length === 128) {
+          result[guardId] = {
+            photoBase64: parsed.photoBase64 || '',
+            descriptor: parsed.descriptor,
+            updatedAt: parsed.updatedAt || '',
+          };
+        }
+      } catch {
+        // Ignore malformed entry
+      }
+    }
+  });
+
+  return result;
+}
+
+export async function getGuardFaceProfile(guardId: string): Promise<GuardFaceProfile | null> {
+  const key = `${FACE_PROFILE_KEY_PREFIX}${guardId.toUpperCase()}`;
+  const settings = await getSettingsMap();
+  const raw = settings[key];
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && Array.isArray(parsed.descriptor) && parsed.descriptor.length === 128) {
+      return {
+        photoBase64: parsed.photoBase64 || '',
+        descriptor: parsed.descriptor,
+        updatedAt: parsed.updatedAt || '',
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export async function saveGuardFaceProfile(
+  guardId: string,
+  photoBase64: string,
+  descriptor: number[]
+) {
+  const key = `${FACE_PROFILE_KEY_PREFIX}${guardId.toUpperCase()}`;
+  const value = JSON.stringify({
+    photoBase64,
+    descriptor,
+    updatedAt: new Date().toISOString(),
+  });
+  await saveSettingsMap({ [key]: value });
+  return true;
+}
+
+export async function deleteGuardFaceProfile(guardId: string) {
+  const key = `${FACE_PROFILE_KEY_PREFIX}${guardId.toUpperCase()}`;
+  if (isSupabaseConfigured() && supabase) {
+    await supabase.from('settings').delete().eq('key', key);
+    return true;
+  }
+  const db = getSqlite();
+  db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+  return true;
+}
+
 export async function getGuards() {
+  const faceProfiles = await getGuardFaceProfilesMap();
+
   if (isSupabaseConfigured() && supabase) {
     const [{ data, error }, { data: recentLogs }] = await Promise.all([
       supabase
@@ -141,31 +222,45 @@ export async function getGuards() {
       }
     });
 
-    return (data || []).map((g: any) => ({
-      id: g.id,
-      name: g.name,
-      phone: g.phone,
-      pin: g.pin,
-      activePostId: g.active_post_id,
-      postName: g.guard_posts?.name || 'Unassigned',
-      postLat: g.guard_posts?.latitude,
-      postLng: g.guard_posts?.longitude,
-      postRadius: g.guard_posts?.radius || 35.0,
-      shiftStart: g.shift_start,
-      shiftEnd: g.shift_end,
-      status: g.status,
-      lastAction: lastActionMap[g.id] || null,
-    }));
+    return (data || []).map((g: any) => {
+      const fp = faceProfiles[g.id.toUpperCase()];
+      return {
+        id: g.id,
+        name: g.name,
+        phone: g.phone,
+        pin: g.pin,
+        activePostId: g.active_post_id,
+        postName: g.guard_posts?.name || 'Unassigned',
+        postLat: g.guard_posts?.latitude,
+        postLng: g.guard_posts?.longitude,
+        postRadius: g.guard_posts?.radius || 35.0,
+        shiftStart: g.shift_start,
+        shiftEnd: g.shift_end,
+        status: g.status,
+        lastAction: lastActionMap[g.id] || null,
+        hasFaceProfile: Boolean(fp),
+        facePhotoBase64: fp?.photoBase64 || null,
+      };
+    });
   }
 
   const db = getSqlite();
-  return db.prepare(`
+  const rows = db.prepare(`
     SELECT g.*, p.name as postName, p.latitude as postLat, p.longitude as postLng, p.radius as postRadius,
       (SELECT type FROM attendance_logs a WHERE a.guardId = g.id AND a.type IN ('CLOCK_IN', 'CLOCK_OUT') ORDER BY a.timestamp DESC LIMIT 1) as lastAction
     FROM guards g
     LEFT JOIN guard_posts p ON g.activePostId = p.id
     ORDER BY g.id ASC
-  `).all();
+  `).all() as any[];
+
+  return rows.map((g) => {
+    const fp = faceProfiles[String(g.id).toUpperCase()];
+    return {
+      ...g,
+      hasFaceProfile: Boolean(fp),
+      facePhotoBase64: fp?.photoBase64 || null,
+    };
+  });
 }
 
 export async function saveGuard(guard: {

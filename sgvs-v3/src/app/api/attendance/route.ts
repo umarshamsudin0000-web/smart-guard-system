@@ -6,10 +6,12 @@ import {
   getGuards,
   getLatestValidAttendanceForGuard,
   processAutoClockOuts,
+  getGuardFaceProfile,
 } from '@/lib/data-service';
 import { calculateDistance } from '@/lib/geofence';
 import { sendTelegramAlert } from '@/lib/telegram';
 import { validateClockInSchedule, evaluateClockOutSchedule } from '@/lib/shift-rules';
+import { isValidFaceDescriptor, compareFaceDescriptors } from '@/lib/face-match';
 
 export async function GET(req: Request) {
   try {
@@ -41,6 +43,7 @@ export async function POST(req: Request) {
       longitude,
       accuracy = 10,
       selfieBase64,
+      liveFaceDescriptor,
       isMockLocation = 0,
       isOfflineSync = 0,
       clientTimestamp,
@@ -86,6 +89,7 @@ export async function POST(req: Request) {
 
     const latestValid = await getLatestValidAttendanceForGuard(guard.id);
     const isCurrentlyClockedIn = latestValid?.type === 'CLOCK_IN';
+    const faceProfile = await getGuardFaceProfile(guard.id);
 
     // 1. Strict Geofence Distance Validation
     const userLat = parseFloat(latitude);
@@ -174,6 +178,59 @@ export async function POST(req: Request) {
         );
       }
 
+      // Face Verification Rule: if officer has an enrolled face photo, verify 128-D signature matches
+      let faceMatchNote = '';
+      if (faceProfile) {
+        const hasValidLive = isValidFaceDescriptor(liveFaceDescriptor);
+        const faceCheck = hasValidLive
+          ? compareFaceDescriptors(liveFaceDescriptor, faceProfile.descriptor)
+          : null;
+
+        if (!faceCheck || !faceCheck.isMatch) {
+          const alertId = `ALERT-FACE-${Date.now()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+          const simText = faceCheck ? `${faceCheck.similarityPct}%` : '0%';
+          const reviewNotes = faceCheck
+            ? `Blocked clock-in: Face verification mismatch (Similarity: ${faceCheck.similarityPct}%, distance: ${faceCheck.distance})`
+            : 'Blocked clock-in: No valid face detected in selfie photo';
+
+          await insertAttendanceLog({
+            id: alertId,
+            guardId: guard.id,
+            postId: post.id,
+            type: 'CLOCK_IN_ATTEMPT',
+            timestamp,
+            latitude: userLat,
+            longitude: userLng,
+            accuracy: userAcc,
+            distanceFromCenter: distance,
+            isWithinGeofence: 1,
+            status: 'FACE_MISMATCH',
+            selfieBase64: selfieBase64 || null,
+            isMockLocation: 0,
+            isOfflineSync: isOfflineSync ? 1 : 0,
+            reviewStatus: 'PENDING',
+            reviewNotes,
+          });
+
+          const alertMsg = `🚨 *FACE VERIFICATION FAILED (FACE_MISMATCH)*\nGuard: ${guard.name} (${guard.id})\nPost: ${post.name}\nAction: CLOCK_IN\nSimilarity: ${simText}\nResult: Clock-in blocked and flagged for Admin review`;
+          sendTelegramAlert(alertMsg).catch(() => {});
+
+          return NextResponse.json(
+            {
+              success: false,
+              blocked: true,
+              reason: 'FACE_MISMATCH',
+              alertSent: true,
+              similarityPct: faceCheck?.similarityPct ?? 0,
+              message: `Face verification failed! Your selfie does not match the registered photo for ${guard.name} (match: ${simText}). Clock-in is blocked and Admin has been alerted.`,
+            },
+            { status: 403 }
+          );
+        }
+
+        faceMatchNote = ` | Face Verified (${faceCheck.similarityPct}% match)`;
+      }
+
       const logId = `LOG-${Date.now()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
 
       await insertAttendanceLog({
@@ -192,7 +249,7 @@ export async function POST(req: Request) {
         isMockLocation: 0,
         isOfflineSync: isOfflineSync ? 1 : 0,
         reviewStatus: 'APPROVED',
-        reviewNotes: scheduleResult.notes,
+        reviewNotes: `${scheduleResult.notes}${faceMatchNote}`,
       });
 
       return NextResponse.json({
@@ -281,6 +338,59 @@ export async function POST(req: Request) {
       );
     }
 
+    // Face Verification on Clock-Out as well (when guard has an enrolled face photo)
+    let outFaceMatchNote = '';
+    if (faceProfile) {
+      const hasValidLive = isValidFaceDescriptor(liveFaceDescriptor);
+      const faceCheck = hasValidLive
+        ? compareFaceDescriptors(liveFaceDescriptor, faceProfile.descriptor)
+        : null;
+
+      if (!faceCheck || !faceCheck.isMatch) {
+        const alertId = `ALERT-FACE-OUT-${Date.now()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+        const simText = faceCheck ? `${faceCheck.similarityPct}%` : '0%';
+        const reviewNotes = faceCheck
+          ? `Blocked clock-out: Face verification mismatch (Similarity: ${faceCheck.similarityPct}%, distance: ${faceCheck.distance})`
+          : 'Blocked clock-out: No valid face detected in selfie photo';
+
+        await insertAttendanceLog({
+          id: alertId,
+          guardId: guard.id,
+          postId: post.id,
+          type: 'CLOCK_OUT_ATTEMPT',
+          timestamp,
+          latitude: userLat,
+          longitude: userLng,
+          accuracy: userAcc,
+          distanceFromCenter: distance,
+          isWithinGeofence: isWithin ? 1 : 0,
+          status: 'FACE_MISMATCH',
+          selfieBase64: selfieBase64 || null,
+          isMockLocation: isMockLocation ? 1 : 0,
+          isOfflineSync: isOfflineSync ? 1 : 0,
+          reviewStatus: 'PENDING',
+          reviewNotes,
+        });
+
+        const alertMsg = `🚨 *FACE VERIFICATION FAILED ON CLOCK-OUT (FACE_MISMATCH)*\nGuard: ${guard.name} (${guard.id})\nPost: ${post.name}\nAction: CLOCK_OUT\nSimilarity: ${simText}\nResult: Clock-out blocked and flagged for Admin review`;
+        sendTelegramAlert(alertMsg).catch(() => {});
+
+        return NextResponse.json(
+          {
+            success: false,
+            blocked: true,
+            reason: 'FACE_MISMATCH',
+            alertSent: true,
+            similarityPct: faceCheck?.similarityPct ?? 0,
+            message: `Face verification failed! Your selfie does not match the registered photo for ${guard.name} (match: ${simText}). Clock-out is blocked and Admin has been alerted.`,
+          },
+          { status: 403 }
+        );
+      }
+
+      outFaceMatchNote = ` | Face Verified (${faceCheck.similarityPct}% match)`;
+    }
+
     const logId = `LOG-${Date.now()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
 
     await insertAttendanceLog({
@@ -299,7 +409,7 @@ export async function POST(req: Request) {
       isMockLocation: isMockLocation ? 1 : 0,
       isOfflineSync: isOfflineSync ? 1 : 0,
       reviewStatus: 'APPROVED',
-      reviewNotes: clockOutEval.notes,
+      reviewNotes: `${clockOutEval.notes}${outFaceMatchNote}`,
     });
 
     return NextResponse.json({
